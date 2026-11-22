@@ -10,6 +10,22 @@ Three pure functions, all unit-tested in tests/test_chat_window.py:
     Decide whether an idle interactive prompt should exit so background work can
     have the model, or just re-arm its timer and keep the session.
 
+Answer-consistency helpers (also pure, also tested):
+
+- window_bounds / window_span / in_window
+    One resolved window, used the same way by every block of a prompt
+    (epoch [start, end) bounds and an inclusive "Mon Nov 16 - Sun Nov 22" label).
+- parse_flight_legs / travel_date / is_cancellation / reconcile_trip / trip_summary
+    Read flight legs with their real departure dates (not the date the mail was
+    sent), drop cancelled itineraries, and reconcile the trip with calendar
+    events in other places, so a reply never says "home Tuesday" and "on site
+    Wednesday" at once.
+- topic_of / person_summary
+    "Name - what about" lines instead of bare message counts.
+- stale_note / strip_stale_mentions
+    One clear closing note for a source that has not synced recently, instead
+    of a dangling "X is stale" bullet.
+
 Relative-window convention ("today" is the local date in ``tz``, never UTC):
 
     "last week", "this last week", "the last week",
@@ -179,3 +195,302 @@ def should_idle_quit(idle_s: float, partial_line: str | bool, drafts_waiting: bo
     elif partial_line:
         return False
     return drafts_waiting is True
+
+
+# ---------------------------------------------------------------------------
+# One window everywhere
+# ---------------------------------------------------------------------------
+
+def window_bounds(win: dict, tz: str = DEFAULT_TZ) -> tuple[float, float]:
+    """Epoch seconds [start, end) for an inclusive local-date window from resolve_relative_window."""
+    zone = ZoneInfo(tz)
+    s = datetime(win["start"].year, win["start"].month, win["start"].day, tzinfo=zone)
+    e = datetime(win["end"].year, win["end"].month, win["end"].day, tzinfo=zone) + timedelta(days=1)
+    return s.timestamp(), e.timestamp()
+
+
+def _day(d: date) -> str:
+    return f"{d.strftime('%a %b')} {d.day}"
+
+
+def window_span(win: dict) -> str:
+    """Inclusive human span, e.g. 'Mon Nov 16 – Sun Nov 22 2026' (the end is the last day, not the day after)."""
+    return f"{_day(win['start'])} – {_day(win['end'])} {win['end'].year}"
+
+
+def in_window(d: date | datetime, win: dict) -> bool:
+    if isinstance(d, datetime):
+        d = d.date()
+    return win["start"] <= d <= win["end"]
+
+
+# ---------------------------------------------------------------------------
+# Flight legs and trip reconcile
+# ---------------------------------------------------------------------------
+
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_MON_RX = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_DDMMMYY = re.compile(r"(?i)\b(\d{1,2})(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(\d{2})\b")
+_LONG_DATE = re.compile(
+    r"(?i)\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+" + _MON_RX + r"\s+(\d{1,2})(?!\d)(?:,?\s+(\d{4})(?!\d))?")
+_WORDS = r"[A-Z][A-Za-z.'-]*(?: [A-Z][A-Za-z.'-]*){0,3}"
+_LEG = re.compile(
+    r"\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{1,4})\b"                    # carrier + number, e.g. ZZ 2364
+    r"(?:(?!\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{1,4}\b).){0,90}?"   # never across the next flight number
+    r"(" + _WORDS + r"),\s*" + _WORDS + r"(?:\s|<br\s*/?>)+(\d{1,2}:\d\d\s*[ap]\.?m\.?)"
+    r"\s+(" + _WORDS + r"),\s*" + _WORDS + r"(?:\s|<br\s*/?>)+(\d{1,2}:\d\d\s*[ap]\.?m\.?)",
+    re.S)
+_CANCEL = re.compile(r"(?i)\b(cancel(?:l?ed|lation)?|refund(?:ed)?|void(?:ed)?)\b")
+_CORP = re.compile(r"(?i)^(?:(?:inc|llc|ltd|co|corp|plc|operated|by)\.?\s+)+")
+
+
+def _year_for(month: int, day: int, ref: date) -> int:
+    """Year for a month/day with no year: the one closest to ref (mail about a trip is near the trip)."""
+    best = None
+    for y in (ref.year - 1, ref.year, ref.year + 1):
+        try:
+            d = date(y, month, day)
+        except ValueError:
+            continue
+        if best is None or abs((d - ref).days) < abs((best - ref).days):
+            best = d
+    return best.year if best else ref.year
+
+
+def _dates_in(text: str, sent: date) -> list[tuple[int, date]]:
+    """(position, date) for every '29NOV26' / 'Tuesday, November 17' in text, in order."""
+    out = []
+    for m in _DDMMMYY.finditer(text or ""):
+        try:
+            out.append((m.start(), date(2000 + int(m.group(3)), _MONTHS[m.group(2).lower()[:3]], int(m.group(1)))))
+        except ValueError:
+            pass
+    for m in _LONG_DATE.finditer(text or ""):
+        mo, dd = _MONTHS[m.group(1).lower()[:3]], int(m.group(2))
+        yy = int(m.group(3)) if m.group(3) else _year_for(mo, dd, sent)
+        try:
+            out.append((m.start(), date(yy, mo, dd)))
+        except ValueError:
+            pass
+    return sorted(out, key=lambda x: x[0])
+
+
+def travel_date(text: str, sent: date) -> date | None:
+    """The travel date a flight mail is about ('29NOV26', 'Tuesday, November 17'), not the day it was sent."""
+    ds = _dates_in(text, sent)
+    return ds[0][1] if ds else None
+
+
+def is_cancellation(title: str, body: str = "") -> bool:
+    """A cancel / refund / void notice: that itinerary was not travelled."""
+    return bool(_CANCEL.search(title or "")) or bool(
+        re.search(r"(?i)you(?:'ve| have)? (?:successfully )?cancel", (body or "")[:600]))
+
+
+def _city(x: str) -> str:
+    return _CORP.sub("", (x or "").strip())
+
+
+def parse_flight_legs(text: str, sent: date | datetime) -> list[dict]:
+    """Flight legs in an itinerary / check-in mail, each dated by the flight's own date.
+
+    Returns [{date, flight, origin, dest, dep, arr}]. Each leg takes the nearest date
+    written before it in the body ('Tuesday, November 17', '29NOV26'), so a round trip
+    keeps its out and back days; the sent day is used only when the body names no date.
+    """
+    if isinstance(sent, datetime):
+        sent = sent.date()
+    t = " ".join(str(text or "").split())
+    ds = _dates_in(t, sent)
+    out = []
+    for m in _LEG.finditer(t):
+        before = [d for pos, d in ds if pos < m.start()]
+        d = before[-1] if before else (ds[0][1] if ds else sent)
+        out.append({"date": d, "flight": f"{m.group(1)} {m.group(2)}", "origin": _city(m.group(3)),
+                    "dest": _city(m.group(5)), "dep": m.group(4).replace(" ", "").lower(),
+                    "arr": m.group(6).replace(" ", "").lower()})
+    return out
+
+
+def _minutes(t: str | None) -> int:
+    """'05:40pm' -> 1060; unknown -> -1 (sorts first in its day)."""
+    m = re.match(r"(?i)\s*(\d{1,2}):(\d\d)\s*([ap])", t or "")
+    if not m:
+        return -1
+    h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)
+    return h * 60 + int(m.group(2))
+
+
+def _norm(x: str) -> str:
+    return re.sub(r"\s+", " ", (x or "").strip().lower())
+
+
+def _is_home(place: str, home: set[str]) -> bool:
+    p = _norm(place)
+    return bool(p) and any(h in p for h in home)
+
+
+def reconcile_trip(legs: list[dict], events: list[dict], home: set[str] | list[str]) -> dict:
+    """Reconcile travel legs with calendar events that have a place.
+
+    legs:   [{date, origin, dest, cancelled?, sent_at?, flight?, dep?, confirmed?}] - flights or rides
+    events: [{title, start: date, end: date, place}]
+    home:   lower-case names that mean "home" (city, airport code, suburb)
+
+    Cancelled legs are dropped; for the same flight on the same day the latest notice wins.
+    The trip runs from the first leg leaving home to the first later leg arriving home.
+    Events elsewhere are sorted into on_site, partial (block runs past the trip home),
+    after_home and before_trip. If the arrival home is not confirmed and a calendar event
+    elsewhere comes after it, the range is stretched to the calendar and marked uncertain.
+    """
+    home = {_norm(h) for h in home if h}
+    live: dict = {}
+    for lg in legs or []:
+        if lg.get("cancelled"):
+            continue
+        key = (lg["date"], lg.get("flight") or (lg.get("origin"), lg.get("dest")))
+        if key not in live or (lg.get("sent_at") or 0) >= (live[key].get("sent_at") or 0):
+            live[key] = lg
+    seq = sorted(live.values(), key=lambda x: (x["date"], _minutes(x.get("dep")), x.get("sent_at") or 0))
+    start = home_leg = None
+    for lg in seq:
+        if start is None and _is_home(lg.get("origin", ""), home):
+            start = lg
+        elif start is not None and lg["date"] >= start["date"] and _is_home(lg.get("dest", ""), home):
+            home_leg = lg
+            break
+    away_start = start["date"] if start else None
+    home_date = home_leg["date"] if home_leg else None
+    rec = {"away_start": away_start, "home_date": home_date, "return_legs": [], "out_legs": [],
+           "on_site": [], "partial": [], "after_home": [], "before_trip": [], "uncertain": False, "note": ""}
+    if start:
+        rec["out_legs"] = [x for x in seq if x["date"] == start["date"] and not _is_home(x.get("dest", ""), home)]
+    if home_leg:
+        rec["return_legs"] = [x for x in seq if x["date"] == home_date and not _is_home(x.get("origin", ""), home)]
+    away_ev = [e for e in events or [] if e.get("place") and not _is_home(e["place"], home)]
+    for e in sorted(away_ev, key=lambda x: (x["start"], x.get("title", ""))):
+        s, en = e["start"], e.get("end") or e["start"]
+        if away_start and en < away_start:
+            rec["before_trip"].append(e)
+        elif home_date and s > home_date:
+            rec["after_home"].append(e)
+        elif home_date and en > home_date:
+            rec["partial"].append(e)
+        elif away_start:
+            rec["on_site"].append(e)
+    confirmed = bool(home_leg) and home_leg.get("confirmed", True)
+    if rec["after_home"] or rec["partial"]:
+        if confirmed:
+            rec["note"] = ("travel records put you home on the return date; calendar items elsewhere after it "
+                           "were remote or missed, not on-site")
+        else:
+            last = max(e.get("end") or e["start"] for e in rec["after_home"] + rec["partial"])
+            rec["home_date"] = max(home_date or last, last)
+            rec["on_site"] += rec["partial"] + rec["after_home"]
+            rec["partial"], rec["after_home"] = [], []
+            rec["uncertain"] = True
+            rec["note"] = "no confirmed trip home before these calendar items, so the range follows the calendar (unconfirmed)"
+    return rec
+
+
+def trip_summary(rec: dict, place: str = "") -> str:
+    """One plain line from reconcile_trip, with explicit dates, safe to put in a prompt."""
+    a, h = rec.get("away_start"), rec.get("home_date")
+    if not a and not h:
+        return ""
+
+    def legs(ls):
+        return ", ".join(f"{x.get('flight') or 'ride'} {x.get('origin', '')}→{x.get('dest', '')}"
+                         + (f" {x['dep']}" if x.get("dep") else "") for x in ls)
+
+    def ev(e):
+        span = _day(e["start"]) + (f"–{_day(e['end'])}" if e.get("end") and e["end"] != e["start"] else "")
+        return f"{span} {e.get('title', '')}".strip()
+
+    s = "trip" + (f" to {place}" if place else "") + ": "
+    s += (f"left {_day(a)}" if a else "start not seen") + " → " + (f"home {_day(h)}" if h else "no trip home seen yet")
+    if rec.get("out_legs"):
+        s += f" (out: {legs(rec['out_legs'])})"
+    if rec.get("return_legs"):
+        s += f" (back: {legs(rec['return_legs'])})"
+    if rec.get("on_site"):
+        s += ". on site: " + "; ".join(ev(e) for e in rec["on_site"])
+    if rec.get("partial") and h:
+        s += f". on site only through {_day(h)}, rest remote: " + "; ".join(ev(e) for e in rec["partial"])
+    if rec.get("after_home"):
+        s += ". after you were home (remote, not on site): " + "; ".join(ev(e) for e in rec["after_home"])
+    if rec.get("uncertain"):
+        s += ". UNCERTAIN: " + rec["note"]
+    return s + "."
+
+
+# ---------------------------------------------------------------------------
+# People: what about, not how many
+# ---------------------------------------------------------------------------
+
+_SUBJ_PREFIX = re.compile(
+    r"(?i)^\s*(?:(?:re|fw|fwd|aw|tr)\s*:\s*|\[[^\]]{0,24}\]\s*|(?:external|ext)\s*:\s*|"
+    r"(?:cancel(?:l)?ed|accepted|declined|tentative|updated invitation|invitation)\s*:\s*)+")
+
+
+def topic_of(subject: str, n: int = 60) -> str:
+    """A short topic from a mail subject / meeting title: no Re:/Fw:/[tags]/Accepted:, no punctuation-only noise."""
+    t = _SUBJ_PREFIX.sub("", " ".join(str(subject or "").split()))
+    t = t.strip(" -:|")
+    if not t or re.fullmatch(r"[\W\d_]+", t):
+        return ""
+    return t if len(t) <= n else t[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def person_summary(name: str, topics: list[str], max_topics: int = 2, fallback: str = "") -> str:
+    """'Name — topic; topic' (deduped, in the order given). Never a bare count."""
+    seen, keep = set(), []
+    for t in topics or []:
+        t = topic_of(t)
+        k = t.lower()
+        if t and k not in seen:
+            seen.add(k)
+            keep.append(t)
+        if len(keep) >= max_topics:
+            break
+    what = "; ".join(keep) or fallback
+    return f"{name} — {what}" if what else name
+
+
+# ---------------------------------------------------------------------------
+# Stale sources: one closing note, never a dangling bullet
+# ---------------------------------------------------------------------------
+
+def stale_note(stale: list[tuple[str, float | datetime]], tz: str = DEFAULT_TZ) -> str:
+    """'Note: personal mail last synced Sat Nov 21 9:23 PM CT; it may be missing recent items.'"""
+    zone = ZoneInfo(tz)
+    bits = []
+    for name, when in stale or []:
+        if not name:
+            continue
+        if isinstance(when, (int, float)) and when:
+            when = datetime.fromtimestamp(when, zone)
+        if isinstance(when, datetime):
+            w = when.astimezone(zone) if when.tzinfo else when.replace(tzinfo=zone)
+            abbr = "CT" if tz == "America/Chicago" else w.strftime("%Z")
+            bits.append(f"{name} last synced {w.strftime('%a %b')} {w.day} {w.strftime('%-I:%M %p')} {abbr}")
+        else:
+            bits.append(f"{name} has not synced")
+    if not bits:
+        return ""
+    return "Note: " + "; ".join(bits) + ("; it may" if len(bits) == 1 else "; they may") + " be missing recent items."
+
+
+_STALE_WORDS = re.compile(r"(?i)\b(stale|not covered|out of date|not (?:been )?synced|last synced|marked stale)\b")
+
+
+def strip_stale_mentions(answer: str) -> str:
+    """Drop short lines / bullets whose point is that a source is stale (the closing note says it once)."""
+    out = []
+    for ln in (answer or "").splitlines():
+        core = ln.strip().lstrip("-*• ").strip()
+        if _STALE_WORDS.search(core) and len(core) <= 200:
+            continue
+        out.append(ln)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
