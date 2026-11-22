@@ -6,6 +6,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from hailports.chat_window import (
+    trip_lead,
     in_window,
     is_cancellation,
     parse_flight_legs,
@@ -105,29 +106,64 @@ def _fixture():
     return legs, events
 
 
-def test_confirmed_trip_home_wins_and_later_away_items_are_remote():
+def test_confirmed_trip_home_vs_later_calendar_is_a_conflict_not_remote():
     legs, events = _fixture()
     rec = reconcile_trip(legs, events, HOME)
     assert rec["away_start"] == date(2027, 3, 1) and rec["home_date"] == date(2027, 3, 3)
     assert [e["title"] for e in rec["on_site"]] == ["Review"]
     assert [e["title"] for e in rec["partial"]] == ["Team offsite"]
     assert [e["title"] for e in rec["after_home"]] == ["Phase-2 demo"]
-    assert not rec["uncertain"]
+    c = rec["conflict"]
+    assert rec["uncertain"] and c["home_date"] == date(2027, 3, 3)
+    assert c["from"] == date(2027, 3, 4) and c["to"] == date(2027, 3, 5)
     line = trip_summary(rec, place="Rivertown")
     assert "left Mon Mar 1" in line and "home Wed Mar 3" in line
-    assert "after you were home (remote, not on site): Thu Mar 4 Phase-2 demo" in line
-    assert "on site only through Wed Mar 3, rest remote: Wed Mar 3–Fri Mar 5 Team offsite" in line
+    assert "on site: Wed Mar 3 Review" in line and "on site through Wed Mar 3" in line
+    assert ("flight/ride records indicate home Wed Mar 3; the calendar lists events elsewhere "
+            "Thu Mar 4 through Fri Mar 5") in line
+    assert "attendance/location needs confirmation" in line
+    # never an invented attendance mode
+    assert "remote" not in line.lower() and "remote" not in rec["note"].lower()
     # the cancelled Mar 5 flight never extends the trip
     assert "Mar 5 ZZ 9" not in line
 
 
-def test_unconfirmed_return_follows_the_calendar_and_says_so():
+def test_unconfirmed_return_does_not_stretch_dates_to_the_calendar():
     legs = [{"date": date(2027, 3, 1), "origin": "home", "dest": "airport"},
             {"date": date(2027, 3, 3), "origin": "airport", "dest": "home", "confirmed": False}]
     events = [{"title": "Offsite", "start": date(2027, 3, 3), "end": date(2027, 3, 5), "place": "Rivertown"}]
     rec = reconcile_trip(legs, events, HOME)
-    assert rec["uncertain"] and rec["home_date"] == date(2027, 3, 5)
-    assert "UNCERTAIN" in trip_summary(rec)
+    assert rec["uncertain"] and rec["home_date"] == date(2027, 3, 3) and not rec["home_confirmed"]
+    line = trip_summary(rec)
+    assert "home Wed Mar 3" in line and "Fri Mar 5" in line and "needs confirmation" in line
+    assert "home Fri Mar 5" not in line and "remote" not in line.lower()
+
+
+def test_event_after_home_only_is_a_conflict():
+    legs = [{"date": date(2027, 3, 1), "origin": "home", "dest": "airport"},
+            {"date": date(2027, 3, 2), "origin": "airport", "dest": "home"}]
+    events = [{"title": "Demo", "start": date(2027, 3, 4), "end": date(2027, 3, 4), "place": "Rivertown HQ"}]
+    rec = reconcile_trip(legs, events, HOME)
+    line = trip_summary(rec)
+    assert "indicate home Tue Mar 2; the calendar lists events elsewhere Thu Mar 4 (Thu Mar 4 Demo)" in line
+    assert "remote" not in line.lower()
+
+
+def test_no_conflict_when_calendar_ends_by_the_trip_home():
+    legs = [{"date": date(2027, 3, 1), "origin": "home", "dest": "airport"},
+            {"date": date(2027, 3, 3), "origin": "airport", "dest": "home"}]
+    events = [{"title": "Offsite", "start": date(2027, 3, 2), "end": date(2027, 3, 3), "place": "Rivertown"}]
+    rec = reconcile_trip(legs, events, HOME)
+    assert rec["conflict"] is None and not rec["uncertain"]
+    line = trip_summary(rec)
+    assert "on site: Tue Mar 2–Wed Mar 3 Offsite" in line and "DISAGREE" not in line
+
+
+def test_weekday_labels_come_from_the_date():
+    legs = [{"date": date(2026, 11, 15), "origin": "home", "dest": "airport"},
+            {"date": date(2026, 11, 17), "origin": "airport", "dest": "home"}]
+    line = trip_summary(reconcile_trip(legs, [], HOME))
+    assert "left Sun Nov 15" in line and "home Tue Nov 17" in line
 
 
 def test_latest_notice_wins_for_the_same_flight():
@@ -166,3 +202,44 @@ def test_strip_stale_mentions_drops_the_dangling_bullet_only():
     ans = "you were busy.\n- met Pat about logistics\n- personal mail is marked stale\n- closed 2 tickets"
     out = strip_stale_mentions(ans)
     assert "stale" not in out and "met Pat" in out and "closed 2 tickets" in out
+
+
+# --- output packing ---------------------------------------------------------
+
+def test_cap_bullets_keeps_lead_and_first_n():
+    from hailports.chat_window import cap_bullets
+    ans = "for the last 7 days: busy week.\n" + "\n".join(f"- item {i}" for i in range(1, 25))
+    out = cap_bullets(ans, 10)
+    assert out.splitlines()[0] == "for the last 7 days: busy week."
+    assert "- item 10" in out and "- item 11" not in out
+    assert out.count("\n- ") == 10
+
+
+def test_cap_bullets_drops_half_written_last_line_when_truncated():
+    from hailports.chat_window import cap_bullets
+    ans = "lead.\n- one done.\n  - sub stays\n- two half writ"
+    assert cap_bullets(ans, 10, truncated=True) == "lead.\n- one done.\n  - sub stays"
+    assert cap_bullets(ans, 10) == ans
+
+
+def test_max_after_days_drops_later_room_bookings_from_the_conflict():
+    legs = [{"date": date(2027, 3, 1), "origin": "home", "dest": "airport"},
+            {"date": date(2027, 3, 2), "origin": "airport", "dest": "home"}]
+    events = [{"title": "Demo", "start": date(2027, 3, 3), "end": date(2027, 3, 3), "place": "Rivertown HQ"},
+              {"title": "Weekly room", "start": date(2027, 3, 8), "end": date(2027, 3, 8), "place": "Rivertown HQ"}]
+    rec = reconcile_trip(legs, events, HOME, max_after_days=3)
+    assert [e["title"] for e in rec["after_home"]] == ["Demo"]
+    assert rec["conflict"]["to"] == date(2027, 3, 3) and "Weekly room" not in trip_summary(rec)
+
+
+def test_trip_lead_keeps_travel_and_calendar_dates_apart():
+    legs, events = _fixture()
+    rec = reconcile_trip(legs, events, HOME)
+    lead = trip_lead(rec, "Rivertown")
+    assert lead == ("flight/ride records show you in Rivertown from Mon Mar 1 to Wed Mar 3; the calendar lists "
+                    "events in Rivertown Thu Mar 4 through Fri Mar 5; attendance/location for those needs confirmation.")
+    assert "remote" not in lead.lower()
+    plain = reconcile_trip([{"date": date(2027, 3, 1), "origin": "home", "dest": "airport"},
+                            {"date": date(2027, 3, 3), "origin": "airport", "dest": "home"}], [], HOME)
+    assert trip_lead(plain) == "flight/ride records show you away from Mon Mar 1 to Wed Mar 3."
+    assert trip_lead(reconcile_trip([], [], HOME)) == ""

@@ -331,7 +331,8 @@ def _is_home(place: str, home: set[str]) -> bool:
     return bool(p) and any(h in p for h in home)
 
 
-def reconcile_trip(legs: list[dict], events: list[dict], home: set[str] | list[str]) -> dict:
+def reconcile_trip(legs: list[dict], events: list[dict], home: set[str] | list[str],
+                   max_after_days: int | None = None) -> dict:
     """Reconcile travel legs with calendar events that have a place.
 
     legs:   [{date, origin, dest, cancelled?, sent_at?, flight?, dep?, confirmed?}] - flights or rides
@@ -341,8 +342,14 @@ def reconcile_trip(legs: list[dict], events: list[dict], home: set[str] | list[s
     Cancelled legs are dropped; for the same flight on the same day the latest notice wins.
     The trip runs from the first leg leaving home to the first later leg arriving home.
     Events elsewhere are sorted into on_site, partial (block runs past the trip home),
-    after_home and before_trip. If the arrival home is not confirmed and a calendar event
-    elsewhere comes after it, the range is stretched to the calendar and marked uncertain.
+    after_home and before_trip. With max_after_days, single events starting more than that many
+    days after the trip home are left out (a weekly room booking later says nothing about the trip).
+    Travel records can show where you were; they cannot show
+    whether a calendar item was attended remotely. So when a confirmed trip home comes
+    before a calendar item elsewhere, nothing is classed "remote": the record carries a
+    `conflict` (home date vs the calendar's away dates) and attendance stays unknown.
+    If the arrival home is not confirmed, the range is not stretched to the calendar
+    either; the same conflict is reported and marked uncertain.
     """
     home = {_norm(h) for h in home if h}
     live: dict = {}
@@ -374,24 +381,29 @@ def reconcile_trip(legs: list[dict], events: list[dict], home: set[str] | list[s
         if away_start and en < away_start:
             rec["before_trip"].append(e)
         elif home_date and s > home_date:
-            rec["after_home"].append(e)
+            if max_after_days is None or (s - home_date).days <= max_after_days:
+                rec["after_home"].append(e)
         elif home_date and en > home_date:
             rec["partial"].append(e)
         elif away_start:
             rec["on_site"].append(e)
     confirmed = bool(home_leg) and home_leg.get("confirmed", True)
-    if rec["after_home"] or rec["partial"]:
-        if confirmed:
-            rec["note"] = ("travel records put you home on the return date; calendar items elsewhere after it "
-                           "were remote or missed, not on-site")
-        else:
-            last = max(e.get("end") or e["start"] for e in rec["after_home"] + rec["partial"])
-            rec["home_date"] = max(home_date or last, last)
-            rec["on_site"] += rec["partial"] + rec["after_home"]
-            rec["partial"], rec["after_home"] = [], []
-            rec["uncertain"] = True
-            rec["note"] = "no confirmed trip home before these calendar items, so the range follows the calendar (unconfirmed)"
+    rec["home_confirmed"] = confirmed
+    rec["conflict"] = None
+    later = rec["partial"] + rec["after_home"]
+    if later:
+        first_after = min(max(e["start"], home_date + timedelta(days=1)) if home_date else e["start"] for e in later)
+        last = max(e.get("end") or e["start"] for e in later)
+        rec["conflict"] = {"home_date": home_date, "from": first_after, "to": last, "events": later}
+        rec["uncertain"] = True
+        rec["note"] = ("travel records indicate home " + (_day(home_date) if home_date else "(date not seen)")
+                       + ("" if confirmed else " (not confirmed)") + "; the calendar lists events elsewhere "
+                       + _span(first_after, last) + "; attendance/location needs confirmation")
     return rec
+
+
+def _span(a: date, b: date) -> str:
+    return _day(a) if a == b else f"{_day(a)} through {_day(b)}"
 
 
 def trip_summary(rec: dict, place: str = "") -> str:
@@ -411,17 +423,38 @@ def trip_summary(rec: dict, place: str = "") -> str:
     s = "trip" + (f" to {place}" if place else "") + ": "
     s += (f"left {_day(a)}" if a else "start not seen") + " → " + (f"home {_day(h)}" if h else "no trip home seen yet")
     if rec.get("out_legs"):
-        s += f" (out: {legs(rec['out_legs'])})"
+        s += f" (out {_day(rec['out_legs'][0]['date'])}, all legs same day: {legs(rec['out_legs'])})"
     if rec.get("return_legs"):
-        s += f" (back: {legs(rec['return_legs'])})"
+        s += f" (back {_day(rec['return_legs'][0]['date'])}, all legs same day: {legs(rec['return_legs'])})"
     if rec.get("on_site"):
         s += ". on site: " + "; ".join(ev(e) for e in rec["on_site"])
+    c = rec.get("conflict")
     if rec.get("partial") and h:
-        s += f". on site only through {_day(h)}, rest remote: " + "; ".join(ev(e) for e in rec["partial"])
-    if rec.get("after_home"):
-        s += ". after you were home (remote, not on site): " + "; ".join(ev(e) for e in rec["after_home"])
-    if rec.get("uncertain"):
-        s += ". UNCERTAIN: " + rec["note"]
+        s += f". on site through {_day(h)}" + ("" if c else " (calendar block continues: "
+                                                + "; ".join(ev(e) for e in rec["partial"]) + ")")
+    if c:
+        s += (". SOURCES DISAGREE: flight/ride records indicate home " + (_day(c["home_date"]) if c["home_date"] else "(date not seen)")
+              + "; the calendar lists events elsewhere " + _span(c["from"], c["to"]) + " ("
+              + "; ".join(ev(e) for e in c["events"]) + "); attendance/location needs confirmation")
+    return s + "."
+
+
+def trip_lead(rec: dict, place: str = "") -> str:
+    """One sentence for the start of an answer. Travel dates and calendar dates stay separate:
+    a range is never stretched past what the travel records show."""
+    a, h, c = rec.get("away_start"), rec.get("home_date"), rec.get("conflict")
+    if not a and not h:
+        return ""
+    where = f" in {place}" if place else " away"
+    if a and h:
+        s = f"flight/ride records show you{where} from {_day(a)} to {_day(h)}"
+    elif a:
+        s = f"flight/ride records show you left for{(' ' + place) if place else ' a trip'} {_day(a)}; no trip home is seen yet"
+    else:
+        s = f"flight/ride records show you home {_day(h)}"
+    if c:
+        s += (f"; the calendar lists events{(' in ' + place) if place else ' elsewhere'} {_span(c['from'], c['to'])}"
+              "; attendance/location for those needs confirmation")
     return s + "."
 
 
@@ -494,3 +527,31 @@ def strip_stale_mentions(answer: str) -> str:
             continue
         out.append(ln)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+# ---------------------------------------------------------------------------
+# Output packing: a short answer, not a list of everything
+# ---------------------------------------------------------------------------
+
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
+
+
+def cap_bullets(answer: str, max_bullets: int = 10, truncated: bool = False) -> str:
+    """Keep the lead text and at most max_bullets top-level bullet lines; drop the rest.
+
+    Indented sub-lines stay with their bullet. When the model hit its token cap (truncated=True),
+    a last line that does not end like a sentence is dropped instead of shown half-written.
+    """
+    lines = (answer or "").splitlines()
+    if truncated and lines and not re.search(r"[.!?)\]`]\s*$", lines[-1]):
+        lines = lines[:-1]
+    out, n, keep = [], 0, True
+    for ln in lines:
+        if _BULLET.match(ln) and not ln.startswith(("  ", "\t")):
+            n += 1
+            keep = n <= max_bullets
+        elif not ln.strip():
+            keep = keep or n <= max_bullets
+        if keep:
+            out.append(ln)
+    return "\n".join(out).rstrip()
