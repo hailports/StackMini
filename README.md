@@ -193,6 +193,10 @@ Tailscale is optional. Pass a whois result you already have. Otherwise use the h
 
 Installing an override needs administrator rights once, then a logout or a display unplug/replug. Do not kill the window server. yabai needs its accessibility permission before the padding can change.
 
+## Chat windows and idle
+
+`hailports/chat_window.py` holds three pure helpers for a local chat CLI. `resolve_relative_window` turns a time phrase into dates, with "today" taken in the configured zone (default America/Chicago, never UTC). "last week", "this last week", "the last week", "past week" and "this past week" mean the last 7 days, today-6 through today. "past N days" means today-(N-1) through today. "this week" runs Monday through today. "previous week", "the week before", "week before last" and "N weeks ago" stay calendar weeks, Monday to Sunday. Each result has a label with both dates, such as `last 7 days (2026-11-16 to 2026-11-22)`, so an answer can say which days it covered. `strip_leading_punct` drops stray punctuation at the start of a reply and keeps list markers, headings and code fences. `should_idle_quit` lets an idle prompt quit only when queued draft work is waiting and nothing is typed. If the queue state is unknown, the session stays. Tests are in `tests/test_chat_window.py`.
+
 ## Local bridges
 
 Chat bridges (Telegram, Signal, Matrix) stay stubs. `hailports/local_bridges/` is the loopback session fabric: a mail draft bridge, a meetings bridge, a tracker bridge, and a browser CDP session. Drafts are saved. There is no send path. Unconfigured entries stay off. Health probes, idle recycle, and exact-pid restart are in that package. See `docs/LOCAL_BRIDGES.md`.
