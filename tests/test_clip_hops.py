@@ -813,3 +813,173 @@ def test_lookup_query_carries_the_whole_thread_ask_first():
     assert "Subject: dealer goals" in query
     assert "ZEBRA42" in query
     assert len(query) <= 6000
+
+
+# --- The exact text behind each draft ("Read: ..." line, one tap to the real text) ---------------
+
+def _local_route():
+    return {"paiste": {"order": ["local"], "models": {
+        "local": {"via": "http", "base_url": "http://127.0.0.1:18080/v1", "model": "local"}}},
+        "llm": {"base_url": "http://127.0.0.1:18080/v1", "model": "local"}}
+
+
+def test_exact_text_is_what_each_engine_is_given():
+    from hailports.clip import hops
+    msgs = [{"role": "system", "content": "RULES"}, {"role": "user", "content": "Thread: can you confirm Friday?"}]
+    http = {"via": "http", "base_url": "http://127.0.0.1:18080/v1"}
+    system, user = hops.same_context(*hops._split_messages(msgs))
+    assert hops.exact_text(http, msgs) == f"[system]\n{system}\n\n[user]\n{user}"
+    system, user = hops._split_messages(msgs)
+    assert hops.exact_text({"via": "cursor"}, msgs) == hops.cursor_prompt(system, user)
+    assert hops.exact_text({"via": "codex"}, msgs) == hops.joined_prompt(system, user)
+    assert hops.exact_text({"via": "claude"}, msgs) == hops.exact_text(http, msgs)
+    # the starter trims the oldest text of a long ask; the kept text is the trimmed text
+    big = [{"role": "user", "content": "x" * (hops.STARTER_MAX_CHARS + 500)}]
+    assert len(hops.exact_text({"via": "starter"}, big)) <= hops.STARTER_MAX_CHARS + 20
+    shot = [{"role": "user", "content": [{"type": "text", "text": "Transcribe"},
+                                         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 4096}}]}]
+    text = hops.exact_text(http, shot)
+    assert "Transcribe" in text and "[image attached," in text and "AAAA" not in text
+    assert hops.where_sent(http) == "this Mac"
+    assert hops.where_sent({"via": "cursor"}) == "Cursor (cloud)"
+    assert hops.where_sent({"via": "http", "base_url": "https://api.example.com/v1"}) == "api.example.com"
+
+
+def test_capture_records_every_request_in_order_and_nests(monkeypatch):
+    from hailports.clip import hops
+    calls = []
+
+    def fake_http(endpoint, messages):
+        calls.append(endpoint["name"])
+        if endpoint["name"] == "down":
+            raise ModelOffline("down")
+        return "ok, Friday works."
+
+    monkeypatch.setattr(hops, "_http", fake_http)
+    eps = [{"name": "down", "via": "http", "base_url": "http://127.0.0.1:1/v1", "model": "m"},
+           {"name": "up", "via": "http", "base_url": "http://127.0.0.1:2/v1", "model": "m"}]
+    msgs = [{"role": "system", "content": "RULES"}, {"role": "user", "content": "ON SCREEN: Friday?"}]
+    complete(eps, msgs)  # no capture open: nothing is recorded
+    assert hops.requests_log() == [] and hops.kept_requests() == []
+    with hops.capture():
+        with hops.capture():  # a nested capture must not clear the outer log
+            complete(eps, msgs)
+        got = hops.requests_log()
+        complete(eps, msgs)
+        kept = hops.kept_requests()
+    assert [g["engine"] for g in got] == ["down", "up"]
+    assert [g["status"] for g in got] == ["failed (ModelOffline)", "answered"]
+    assert "ON SCREEN: Friday?" in got[1]["text"] and got[0]["text"] == got[1]["text"]
+    assert len(kept) == 4 and kept[1].get("same_as") == 1 and "text" not in kept[1] and kept[0]["text"] == got[0]["text"]
+    with hops.capture():
+        assert hops.requests_log() == []  # a new outer capture starts empty
+
+
+def test_kept_requests_drop_the_oldest_first_and_keep_the_newest_whole():
+    from hailports.clip import hops
+    entries = [{"engine": f"e{i}", "where": "this Mac", "status": "answered", "text": str(i) * 100} for i in range(5)]
+    kept = hops.kept_requests(entries, cap=250)
+    assert [k["engine"] for k in kept] == ["e3", "e4"] and kept[0]["dropped_before"] == 3
+    assert kept[-1]["text"] == "4" * 100
+    assert len(hops.kept_requests(entries[:1], cap=10)[0]["text"]) == 100
+
+
+def test_a_draft_keeps_the_exact_text_and_a_read_line(tmp_path, monkeypatch, capsys):
+    import json
+    from hailports.clip import drafts, hops, run as clip_run
+    path = tmp_path / "drafts.jsonl"
+    monkeypatch.setenv("PAISTE_DRAFTS", str(path))
+    monkeypatch.setattr(clip_run.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr("hailports.clip.gate.allowed", lambda cfg=None, urlopen=None: True)
+    monkeypatch.setattr(clip_run, "_instructions", lambda cfg: (
+        "You are viewing a communication on the screen. "
+        "Read the whole conversation on screen, not only the last line. "
+        "Search all connected mail, all connected calendar events, and all connected notes."))
+    sent_to_model = []
+
+    def fake_http(endpoint, messages):
+        sent_to_model.append(messages)
+        return "Yes, I can confirm Friday works for me."
+
+    monkeypatch.setattr(hops, "_http", fake_http)
+    doc = {"app": "Microsoft Outlook", "title": "Re: Friday", "selection": "",
+           "field_text": "From: Sam Lee\nSent: Tuesday\nSubject: Re: Friday\n\nCan you confirm Friday works?",
+           "window_ocr": "", "blocks": []}
+    cfg = _local_route()
+    assert clip_run.draft_scene(doc, "http://127.0.0.1:18080/v1", "local", False, cfg) == 0
+    capsys.readouterr()
+    row = drafts.recent(path=path)[0]
+    assert row["read_line"].startswith("Read: Microsoft Outlook \u201cRe: Friday\u201d \u00b7 window text ")
+    assert row["read_line"].endswith("sent to local (this Mac)") and " chars sent to local" in row["read_line"]
+    entry = row["sent"][-1]
+    assert entry["status"] == "answered" and entry["engine"] == "local"
+    # the kept text IS the text the engine received, not a paraphrase
+    real_user = "\n".join(str(m["content"]) for m in sent_to_model[-1] if m["role"] == "user")
+    assert "Can you confirm Friday works?" in entry["text"] and real_user[-200:] in entry["text"]
+    view = drafts.sent_view(row)
+    assert "Request 1 of" in view and "Can you confirm Friday works?" in view
+    listed = drafts.listed(drafts.recent(path=path))[0]
+    assert listed["read_line"] == row["read_line"] and "sent" not in listed
+    # the CLI prints the same view for the menu's Show exact text window
+    from argparse import Namespace
+    assert drafts.cmd("sent", Namespace(id=row["id"])) == 0
+    assert "Request 1 of" in capsys.readouterr().out
+
+
+def test_screenshot_to_draft_includes_the_reading_step(tmp_path, monkeypatch, capsys):
+    from hailports.clip import drafts, hops, run as clip_run, screenshot
+    monkeypatch.setenv("PAISTE_DRAFTS", str(tmp_path / "drafts.jsonl"))
+    monkeypatch.setattr(clip_run.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr("hailports.clip.gate.allowed", lambda cfg=None, urlopen=None: True)
+    monkeypatch.setattr(clip_run, "_instructions", lambda cfg: (
+        "You are viewing a communication on the screen. "
+        "Read the whole conversation on screen, not only the last line. "
+        "Search all connected mail, all connected calendar events, and all connected notes."))
+    shot = tmp_path / "s.png"
+    shot.write_bytes(b"\x89PNG fake")
+    monkeypatch.setattr(screenshot.attach, "ocr_image", lambda p: "OCR: Can you send the Q3 numbers?")
+    asked = []
+
+    def fake_http(endpoint, messages):
+        asked.append(messages)
+        if len(asked) == 1:
+            return "From: Dana\nSubject: Q3\n\nCan you send the Q3 numbers?"
+        return "Sure, sending the Q3 numbers today."
+
+    monkeypatch.setattr(hops, "_http", fake_http)
+    assert clip_run.draft_screenshot([str(shot)], "http://127.0.0.1:18080/v1", "local", False, _local_route()) == 0
+    capsys.readouterr()
+    row = drafts.recent(path=tmp_path / "drafts.jsonl")[0]
+    texts = [e.get("text", "") for e in row["sent"]]
+    assert len(row["sent"]) == len(asked) >= 2
+    assert "Transcribe it exactly" in texts[0] and "[image attached," in texts[0]
+    assert "Can you send the Q3 numbers?" in texts[-1]
+    assert "1 screenshot" in row["read_line"]
+
+
+PWLINE = "pass" + "word: hunter2xyz"
+
+
+def test_a_secret_scene_keeps_no_exact_text_and_old_text_expires(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    import json
+    from hailports.clip import drafts
+    path = tmp_path / "d.jsonl"
+    sent = [{"engine": "local", "where": "this Mac", "status": "answered", "text": "[user]\n" + PWLINE}]
+    row = drafts.append("ok thanks.", path=path, sent=sent,
+                        scene={"app": "Mail", "selection": PWLINE})
+    assert "sent" not in row and "not kept" in drafts.sent_view(row)
+    row = drafts.append("hey Dana, sure.", path=path, sent=sent, scene={"app": "Mail", "field_text": "lunch?"})
+    assert row["sent"] == sent
+    old = dict(row, at=(datetime.now(timezone.utc) - timedelta(days=9)).isoformat(timespec="seconds"))
+    path.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    again = drafts.recent(path=path)[0]
+    assert "sent" not in again and "scene" not in again
+    assert "not kept on this Mac" in drafts.sent_view(again)
+
+
+def test_the_menu_shows_the_read_line_under_each_draft_with_one_tap_to_the_exact_text():
+    src = (Path(__file__).resolve().parents[1] / "contrib/clip/PaisteMenu.swift").read_text(encoding="utf-8")
+    assert 'draft.readLine = text(row, "read_line")' in src and "menuLine(draft.readLine" in src
+    assert '"Show the exact text sent…"' in src and '["sent", "--id", draft.id]' in src
+    assert "note.append(Self.menuLine(read, limit: 200))" in src

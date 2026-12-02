@@ -44,7 +44,7 @@ def _cfg(path: str, base_url: str, model: str) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="paiste", description="Draft from the text near the cursor. Nothing is sent.")
-    parser.add_argument("action", nargs="?", default="draft", choices=["draft", "auto", "menu", "check", "onboard", "drafts", "redo", "rewrite", "shot", "locate", "locks", "models"])
+    parser.add_argument("action", nargs="?", default="draft", choices=["draft", "auto", "menu", "check", "onboard", "drafts", "sent", "redo", "rewrite", "shot", "locate", "locks", "models"])
     parser.add_argument("--id", default="")
     parser.add_argument("--scene", default="")
     parser.add_argument("--inbox", default="")
@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = _cfg(args.route, args.base_url, args.model)
     if args.action == "onboard":
         return cmd_onboard(args, cfg)
-    if args.action in {"drafts", "redo"}:
+    if args.action in {"drafts", "sent", "redo"}:
         from hailports.clip.drafts import cmd as drafts_cmd
         return drafts_cmd(args.action, args, cfg)
     if args.action == "models":

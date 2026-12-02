@@ -977,6 +977,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         let app: String
         let text: String
         var read: [String] = []
+        var readLine: String = ""
         var check: [String] = []
     }
 
@@ -1051,11 +1052,16 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             redo.target = self
             redo.representedObject = ref
             sub.addItem(redo)
-            if !draft.read.isEmpty {
+            if !draft.read.isEmpty || !draft.readLine.isEmpty {
                 // What paisty read for this draft. Kept in drafts.jsonl on this Mac; nothing here leaves it.
                 sub.addItem(.separator())
                 sub.addItem(header("What paisty read"))
                 for line in draft.read { sub.addItem(header(Self.menuLine(line))) }
+                // One tap to the exact text each engine was given, word for word.
+                let exact = NSMenuItem(title: "Show the exact text sent…", action: #selector(showSentText(_:)), keyEquivalent: "")
+                exact.target = self
+                exact.representedObject = ref
+                sub.addItem(exact)
             }
             if !draft.check.isEmpty {
                 sub.addItem(header("Check: " + draft.check.joined(separator: ", ")))
@@ -1284,9 +1290,50 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The exact text behind a draft: what each engine was sent, from drafts.jsonl on this Mac.
+    @objc func showSentText(_ sender: NSMenuItem) {
+        guard let ref = sender.representedObject as? DraftRef else { return }
+        let draft = ref.draft
+        DispatchQueue.global(qos: .userInitiated).async {
+            let run = Self.runPaiste(["sent", "--id", draft.id], timeout: 8)
+            let body = run.status == 0 && !run.out.isEmpty ? run.out : "The exact text for this draft is not kept on this Mac."
+            Self.onMainLoop { Self.presentSentText(title: draft.readLine.isEmpty ? "What paisty read" : draft.readLine, body: body) }
+        }
+    }
+
+    /// A scrollable, selectable, monospaced window with the text word for word. Close or Copy.
+    static func presentSentText(title: String, body: String) {
+        let alert = NSAlert()
+        alert.messageText = "Exact text sent for this draft"
+        alert.informativeText = title.count <= 240 ? title : String(title.prefix(239)) + "…"
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 680, height: 420))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let view = NSTextView(frame: scroll.bounds)
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = false
+        view.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        view.string = body
+        view.textContainerInset = NSSize(width: 6, height: 6)
+        view.autoresizingMask = [.width]
+        view.isVerticallyResizable = true
+        view.textContainer?.widthTracksTextView = true
+        scroll.documentView = view
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "Copy this text")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn {
+            let board = NSPasteboard.general
+            board.clearContents()
+            board.setString(body, forType: .string)
+        }
+    }
+
     /// Menu rows cut long receipt lines so the submenu stays a readable width.
-    static func menuLine(_ line: String) -> String {
-        line.count <= 90 ? line : String(line.prefix(89)) + "…"
+    static func menuLine(_ line: String, limit: Int = 90) -> String {
+        line.count <= limit ? line : String(line.prefix(limit - 1)) + "…"
     }
 
     /// The numbers, dates and times in the draft just delivered, from its drafts.jsonl row.
@@ -1295,8 +1342,15 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         guard !delivered.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
             let row = Self.loadDrafts().first { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == delivered }
-            guard let items = row?.check, !items.isEmpty else { return }
-            Self.onMainLoop { self.showNudge("Check before you send: " + items.joined(separator: ", ")) }
+            let items = row?.check ?? []
+            let read = row?.readLine ?? ""
+            guard !items.isEmpty || !read.isEmpty else { return }
+            // Under every draft: what was read. The exact text is one tap away in the right-click menu.
+            var note: [String] = []
+            if !read.isEmpty { note.append(Self.menuLine(read, limit: 200)) }
+            if !items.isEmpty { note.append("Check before you send: " + items.joined(separator: ", ")) }
+            if !read.isEmpty { note.append("Right-click the p icon, pick the draft, then Show the exact text sent.") }
+            Self.onMainLoop { self.showNudge(note.joined(separator: "\n")) }
         }
     }
 
@@ -1360,11 +1414,16 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         if preview.count > 60 { preview = String(preview.prefix(59)) + "…" }
         let title = NSMutableAttributedString(string: preview.isEmpty ? "(empty draft)" : preview, attributes: [.font: NSFont.menuFont(ofSize: 0)])
         let suffix = [draft.app, ago(draft.at)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let small: [NSAttributedString.Key: Any] = [
+            .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
         if !suffix.isEmpty {
-            title.append(NSAttributedString(string: "  " + suffix, attributes: [
-                .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ]))
+            title.append(NSAttributedString(string: "  " + suffix, attributes: small))
+        }
+        // The line under each draft: what paisty read for it.
+        if !draft.readLine.isEmpty {
+            title.append(NSAttributedString(string: "\n" + menuLine(draft.readLine, limit: 110), attributes: small))
         }
         return title
     }
@@ -1407,6 +1466,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             if id.isEmpty { return nil }
             var draft = Draft(id: id, at: text(row, "at"), preview: text(row, "preview"), app: text(row, "app"), text: text(row, "text"))
             draft.read = (row["read"] as? [Any] ?? []).compactMap { $0 as? String }
+            draft.readLine = text(row, "read_line")
             draft.check = (row["check"] as? [Any] ?? []).compactMap { $0 as? String }
             return draft
         }

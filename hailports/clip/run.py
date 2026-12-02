@@ -528,6 +528,13 @@ def _note_scene(doc: dict | None, who: str) -> None:
 
 
 def draft_scene(doc: dict, base_url: str, model: str, copy: bool, cfg: dict | None = None) -> int:
+    """One draft, with the exact text of each request kept for its receipt. See _draft_scene."""
+    from hailports.clip import hops as _hops
+    with _hops.capture():
+        return _draft_scene(doc, base_url, model, copy, cfg)
+
+
+def _draft_scene(doc: dict, base_url: str, model: str, copy: bool, cfg: dict | None = None) -> int:
     """Local engines first when the saved order puts them first: a draft that fails the gate gets
     one shorter local rewrite, then the whole draft runs on the premium engines. Nothing is sent."""
     import contextlib
@@ -633,7 +640,13 @@ def draft_scene(doc: dict, base_url: str, model: str, copy: bool, cfg: dict | No
 
 
 def draft_screenshot(paths: list[str], base_url: str, model: str, copy: bool, cfg: dict | None = None) -> int:
-    """A screenshot or pasted image of a thread in, a draft out."""
+    """A screenshot or pasted image of a thread in, a draft out. The reading step is part of the receipt."""
+    from hailports.clip import hops as _hops
+    with _hops.capture():
+        return _draft_screenshot(paths, base_url, model, copy, cfg)
+
+
+def _draft_screenshot(paths: list[str], base_url: str, model: str, copy: bool, cfg: dict | None = None) -> int:
     from hailports.clip import screenshot
     route = cfg or {"llm": {"base_url": base_url, "model": model or "local"}}
     hops = endpoints_from(route)
@@ -947,7 +960,7 @@ def cmd_paiste(args, cfg, state: Path) -> int:
     action = args.action or "draft"
     if action == "onboard":
         return cmd_onboard(args, cfg)
-    if action in {"drafts", "redo"}:
+    if action in {"drafts", "sent", "redo"}:
         from hailports.clip.drafts import cmd as drafts_cmd
         return drafts_cmd(action, args, cfg)
     if action == "rewrite":

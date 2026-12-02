@@ -1,7 +1,8 @@
 """Recent Paiste drafts. The menu lists them on right-click. Nothing is sent.
 
 The window text behind a draft is kept on this Mac for 7 days so Redo can rewrite it.
-A scene that looks like it holds a secret is not kept.
+So is the exact text each engine was sent for it, so the menu can show it word for word.
+A scene that looks like it holds a secret is not kept, and neither is the text sent.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ KEEP = 30
 MENU = 12
 SCENE_CAP = 16 * 1024
 SCENE_DAYS = 7
-LISTED = ("id", "at", "preview", "app", "hop", "text", "read", "check")
+LISTED = ("id", "at", "preview", "app", "hop", "text", "read", "read_line", "check")
 
 
 def drafts_path() -> Path:
@@ -129,6 +130,65 @@ def receipt(scene, secret: bool = False, lookups: int = 0, files: list[str] | No
     return lines
 
 
+def read_line(scene, hide: bool = False, lookups: int = 0, files: list[str] | None = None,
+              sent: list[dict] | None = None) -> str:
+    """One line for under a draft: what paisty read, and how much of it went to which engine."""
+    if not isinstance(scene, dict) or not scene:
+        return ""
+    app = str(scene.get("app") or "").strip() or "this window"
+    title = " ".join(str(scene.get("title") or "").split())[:50]
+    head = app + (f" \u201c{title}\u201d" if title and not hide and title.lower() != app.lower() else "")
+    parts = [head]
+    picked = " ".join(str(scene.get("selection") or "").split())
+    if picked:
+        parts.append(f"selected text {len(picked):,} chars")
+    window = _window_chars(scene)
+    if window:
+        parts.append(f"window text {window:,} chars")
+    images = scene.get("images") or []
+    if isinstance(images, list) and images:
+        parts.append(f"{len(images)} screenshot" + ("s" if len(images) != 1 else ""))
+    names = [str(n) for n in (files or []) if str(n).strip()]
+    if names:
+        parts.append(f"{len(names)} file" + ("s" if len(names) != 1 else "")
+                     + ("" if hide else " (" + ", ".join(names[:2]) + (", …" if len(names) > 2 else "") + ")"))
+    if lookups:
+        parts.append(f"{lookups} lookup" + ("s" if lookups != 1 else ""))
+    answered = [e for e in (sent or []) if e.get("status") == "answered"] or list(sent or [])
+    if answered:
+        last = answered[-1]
+        text = str(last.get("text") or "")
+        if not text and last.get("same_as"):
+            ref = (sent or [])[int(last["same_as"]) - 1] if 0 < int(last["same_as"]) <= len(sent or []) else {}
+            text = str(ref.get("text") or "")
+        size = f"{len(text):,} chars " if text else ""
+        parts.append(f"{size}sent to {last.get('engine') or '?'} ({last.get('where') or '?'})")
+    return "Read: " + " \u00b7 ".join(parts)
+
+
+def sent_view(row: dict) -> str:
+    """The exact text behind a draft, for the Show exact text window. Plain text, nothing summarised."""
+    sent = row.get("sent")
+    if not isinstance(sent, list) or not sent:
+        if row.get("sent_note"):
+            return str(row["sent_note"])
+        return "The exact text for this draft is not kept on this Mac (it is kept for 7 days)."
+    lines = [str(row.get("read_line") or "Read: ?"), "",
+             "Below is the exact text each engine was given for this draft, in the order it was asked.",
+             "Nothing else was sent. Kept on this Mac only.", ""]
+    for i, item in enumerate(sent, 1):
+        lines.append("=" * 8 + f" Request {i} of {len(sent)}: {item.get('engine') or '?'} "
+                     f"({item.get('where') or '?'}), {item.get('status') or '?'} " + "=" * 8)
+        if item.get("dropped_before"):
+            lines.append(f"({item['dropped_before']} earlier request(s) for this draft are not shown: too long to keep.)")
+        if item.get("same_as"):
+            lines.append(f"Same text as request {item['same_as']}.")
+        else:
+            lines.append(str(item.get("text") or ""))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def _strings(value):
     if isinstance(value, str):
         yield value
@@ -178,14 +238,16 @@ def load(path: Path | None = None) -> list[dict]:
         except json.JSONDecodeError:
             continue
         if isinstance(row, dict) and row.get("id") and isinstance(row.get("text"), str):
-            if "scene" in row and _expired(row, now):
+            if ("scene" in row or "sent" in row) and _expired(row, now):
                 row.pop("scene", None)
+                row.pop("sent", None)
             rows.append(row)
     return rows
 
 
 def append(text: str, hop: str = "", app: str = "", path: Path | None = None, keep: int = KEEP,
-           scene: dict | None = None, lookups: int = 0, files: list[str] | None = None) -> dict | None:
+           scene: dict | None = None, lookups: int = 0, files: list[str] | None = None,
+           sent: list[dict] | None = None) -> dict | None:
     text = str(text or "").strip()
     if not text:
         return None
@@ -198,6 +260,18 @@ def append(text: str, hop: str = "", app: str = "", path: Path | None = None, ke
     read = receipt(scene, secret=secret, lookups=lookups, files=files)
     if read:
         row["read"] = read
+    if sent is None:
+        from hailports.clip import hops as _hops
+        sent = _hops.kept_requests()
+    if secret:
+        sent = []
+        if scene:
+            row["sent_note"] = "The exact text is not kept: this draft looked like it held a secret."
+    line = read_line(scene, hide=secret, lookups=lookups, files=files, sent=sent)
+    if line:
+        row["read_line"] = line
+    if sent:
+        row["sent"] = sent
     check = check_items(text)
     if check:
         row["check"] = check
@@ -233,7 +307,7 @@ def listed(rows: list[dict]) -> list[dict]:
 
 
 def cmd(action: str, args, cfg: dict | None = None) -> int:
-    """`drafts` prints newest-first JSON. `redo --id X` writes a new draft from that row's scene."""
+    """`drafts` prints newest-first JSON. `sent --id X` prints the exact text the engines were given. `redo --id X` writes a new draft from that row's scene."""
     if action == "drafts":
         print(json.dumps(listed(recent()), ensure_ascii=False))
         return 0
@@ -242,6 +316,9 @@ def cmd(action: str, args, cfg: dict | None = None) -> int:
     if not row:
         print("no draft")
         return 2
+    if action == "sent":
+        print(sent_view(row))
+        return 0
     scene = row.get("scene")
     if not isinstance(scene, dict) or not scene:
         print("no scene")

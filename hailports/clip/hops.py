@@ -573,6 +573,118 @@ SLOW_S = 40  # a Cursor call slower than this is not asked again for the same dr
 _SLOW: set = set()
 
 
+# --- The exact text of every request for one draft ---------------------------------------------
+# Each draft keeps the text each engine was sent, so the menu can show it. It is built by the same
+# helpers the engines use, so it is what left this Mac, not a summary. It is kept on this Mac only.
+_LOG: list[dict] = []
+_DEPTH = [0]
+LOG_ROW_CHARS = 240_000   # per draft; the newest request is always kept whole
+_CLI_VIA = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor"}
+
+
+def _part_text(content) -> str:
+    """A message body as text. An image is named and sized, never printed."""
+    if isinstance(content, list):
+        out = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                out.append(str(part.get("text") or ""))
+            elif isinstance(part, dict) and part.get("type") == "image_url":
+                url = str((part.get("image_url") or {}).get("url") or "")
+                out.append(f"[image attached, {len(url) * 3 // 4 // 1024:,} KB]")
+            else:
+                out.append(str(part))
+        return "\n".join(out)
+    return str(content or "")
+
+
+def _sections(pairs: list[tuple[str, str]]) -> str:
+    return "\n\n".join(f"[{role}]\n{body}" for role, body in pairs if body)
+
+
+def where_sent(endpoint: dict) -> str:
+    """Plain words for where an engine's request goes."""
+    via = str(endpoint.get("via") or "")
+    if via in _CLI_VIA:
+        return _CLI_VIA[via] + " (cloud)"
+    if via == "starter":
+        return "paisty starter server"
+    if via == "ssh":
+        return "your other computer (ssh)"
+    url = str(endpoint.get("base_url") or "")
+    return "this Mac" if _loopback(url) else (urlparse(url).hostname or "a remote server")
+
+
+def exact_text(endpoint: dict, messages: list[dict]) -> str:
+    """The text this engine is given for these messages, after the same trimming and joining it applies."""
+    plain = [{"role": str(m.get("role") or "user"), "content": _part_text(m.get("content"))} for m in messages]
+    via = str(endpoint.get("via") or "")
+    try:
+        if via == "starter":
+            return _sections([(m["role"], m["content"]) for m in starter_fit(plain)])
+        if via == "ssh":
+            return _sections([(m["role"], m["content"]) for m in plain])
+        system, user = _split_messages(plain)
+        if via == "cursor":
+            return cursor_prompt(system, user)
+        if via == "codex":
+            return joined_prompt(system, user)
+        system, user = same_context(system, user)  # claude and http
+        return _sections([("system", system), ("user", user)])
+    except Exception:
+        return _sections([(m["role"], m["content"]) for m in plain])
+
+
+class capture:
+    """Records every request made while it is open. Nests: the outermost one owns the log."""
+
+    def __enter__(self):
+        if _DEPTH[0] == 0:
+            _LOG.clear()
+        _DEPTH[0] += 1
+        return self
+
+    def __exit__(self, *exc):
+        _DEPTH[0] = max(0, _DEPTH[0] - 1)
+        return False
+
+
+def _note(endpoint: dict, messages: list[dict]) -> dict | None:
+    if _DEPTH[0] == 0:
+        return None
+    entry = {"engine": str(endpoint.get("name") or "?"), "where": where_sent(endpoint),
+             "text": exact_text(endpoint, messages), "status": "no reply"}
+    _LOG.append(entry)
+    return entry
+
+
+def requests_log() -> list[dict]:
+    """What was asked for the draft in progress, oldest first. Copies."""
+    return [dict(item) for item in _LOG]
+
+
+def kept_requests(entries: list[dict] | None = None, cap: int = LOG_ROW_CHARS) -> list[dict]:
+    """The entries to store with a draft. A repeat of earlier text points back to it instead of copying it.
+    When the total is over `cap`, the oldest requests go first and the newest is always kept whole."""
+    entries = [dict(e) for e in ((_LOG if _DEPTH[0] else []) if entries is None else entries)]
+    dropped = 0
+    while len(entries) > 1 and sum(len(t) for t in {str(e.get("text") or "") for e in entries}) > cap:
+        entries.pop(0)
+        dropped += 1
+    out, seen = [], {}
+    for e in entries:
+        text = str(e.get("text") or "")
+        item = {k: e.get(k) for k in ("engine", "where", "status")}
+        if text in seen:
+            item["same_as"] = seen[text]
+        else:
+            seen[text] = len(out) + 1
+            item["text"] = text
+        out.append(item)
+    if dropped and out:
+        out[0]["dropped_before"] = dropped
+    return out
+
 def reset_slow() -> None:
     """Start of a draft: every engine may be asked again."""
     _SLOW.clear()
@@ -592,6 +704,7 @@ def complete(endpoints: list[dict], messages: list[dict], http=None, ssh=None) -
             last = str(endpoint.get("name") or "?") + ":slow"
             continue
         t0 = _time.time()
+        note = _note(endpoint, messages)
         try:
             via = endpoint.get("via")
             if via == "ssh":
@@ -608,6 +721,8 @@ def complete(endpoints: list[dict], messages: list[dict], http=None, ssh=None) -
                 text = http_call(endpoint, messages)
         except Exception as exc:
             last = str(endpoint.get("name") or "?") + ":" + type(exc).__name__
+            if note is not None:
+                note["status"] = "failed (" + type(exc).__name__ + ")"
             if isinstance(exc, (StarterCapped, StarterEnded)):
                 # The menu explains these; a later local hop failing must not hide why.
                 held = "starter cap" if isinstance(exc, StarterCapped) else "starter ended"
@@ -622,11 +737,17 @@ def complete(endpoints: list[dict], messages: list[dict], http=None, ssh=None) -
             if _HOP_META.search(cleaned):
                 # Narration about staging or planning is not a reply. Try the next hop.
                 last = str(endpoint.get("name") or "?") + ":meta"
+                if note is not None:
+                    note["status"] = "reply not usable"
                 continue
             if blind_reply(cleaned):
                 # A hop that cannot see the thread must not be pasted.
                 last = str(endpoint.get("name") or "?") + ":blind"
+                if note is not None:
+                    note["status"] = "reply not usable"
                 continue
+            if note is not None:
+                note["status"] = "answered"
             return str(text).strip(), str(endpoint.get("name") or "")
         last = str(endpoint.get("name") or "?") + ":empty"
     raise ModelOffline(held or last)
