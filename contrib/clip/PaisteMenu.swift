@@ -1839,11 +1839,14 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             }
             if best == nil || box.midY < best!.midY { best = box }
         }
-        guard let best else { return nil }
-        return CGPoint(
-            x: bounds.minX + best.midX * bounds.width,
-            y: bounds.minY + (1 - best.midY) * bounds.height
-        )
+        if let best {
+            return CGPoint(
+                x: bounds.minX + best.midX * bounds.width,
+                y: bounds.minY + (1 - best.midY) * bounds.height
+            )
+        }
+        // No placeholder text: click the lower chat strip (AX often exposes none).
+        return CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.92)
     }
 
     static func isComposerLabel(_ text: String) -> Bool {
@@ -1853,8 +1856,11 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             "message #", "send a message", "write a reply", "write an email",
             "start typing", "type here", "add a comment", "shift + return", "shift+return",
             "imessage", "text message", "compose email",
+            "type message", "send to", "message…", "message...", "chat here",
+            "reply in thread", "add a message",
         ]
         if hints.contains(where: { line.contains($0) }) { return true }
+        if line == "aa" || line == "message" { return true }
         return line.count < 48 && line.hasPrefix("message ")
     }
 
@@ -2081,10 +2087,23 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
 
     static func scene(of pid: pid_t) -> String {
         let app = AXUIElementCreateApplication(pid)
+        let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
         var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let element = focused else { return "{}" }
-        let text = payload(element as! AXUIElement, appName: NSRunningApplication(processIdentifier: pid)?.localizedName ?? "")
+        if AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let element = focused {
+            return withWindowText(payload(element as! AXUIElement, appName: name), pid: pid)
+        }
+        // Chat apps that hide AX text still get a window OCR scene so a click can draft.
+        if let deep = focusedInput(pid: pid, deep: true) {
+            return withWindowText(payload(deep, appName: name), pid: pid)
+        }
+        var doc: [String: Any] = ["app": name, "title": "", "field_text": "", "selection": "", "blocks": []]
+        if let win = PastePath.element(app, kAXFocusedWindowAttribute)
+            ?? PastePath.element(app, kAXMainWindowAttribute) {
+            doc["title"] = PastePath.str(win, kAXTitleAttribute) ?? ""
+        }
+        guard let raw = try? JSONSerialization.data(withJSONObject: doc),
+              let text = String(data: raw, encoding: .utf8) else { return "{}" }
         return withWindowText(text, pid: pid)
     }
 

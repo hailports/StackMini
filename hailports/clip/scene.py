@@ -120,6 +120,13 @@ _META = re.compile(
     r"|\bit (?:does not|doesn't) (?:list|specify) (?:the|any|who|what|when)\b"
     r"|\bnot (?:listed|specified|mentioned) (?:in|on) (?:the|this)\b"
     r"|\bbased on (?:the|this) (?:message|email|text|screen|window)\b"
+    # Chat models narrating the thread instead of drafting into the Zoom box.
+    r"|\bnothing is open\b"
+    r"|\bi'?d hold off\b|\bhold off on a reply\b"
+    r"|\bnewest message is yours\b"
+    r"|\balready answers?\b"
+    r"|\bno (?:sign|need) (?:in|for) (?:a |the )?reply\b"
+    r"|\bi (?:also )?found no sign\b"
 )
 _STEPS = re.compile(r"(?im)(?:^|\n)\s*\d+[.)]\s+(?:open|go to|click|navigate|select|step)\b")
 _WORD = re.compile(r"[A-Za-z0-9']{4,}")
@@ -545,7 +552,13 @@ def scene_blob(doc: dict | None) -> str:
     """Header lines included. The page reader drops From: before the model sees it."""
     if not isinstance(doc, dict):
         return ""
-    parts = [str(doc.get("field_text") or ""), str(doc.get("selection") or "")]
+    parts = [
+        str(doc.get("field_text") or ""),
+        str(doc.get("selection") or ""),
+        # Zoom/Teams often only expose the thread via OCR.
+        str(doc.get("window_ocr") or ""),
+        str(doc.get("screen_text") or ""),
+    ]
     for block in doc.get("blocks") or []:
         if isinstance(block, dict):
             parts.append(str(block.get("text") or ""))
@@ -562,6 +575,11 @@ _CHAT_HEAD = re.compile(
     r"(?P<you>\s+\(You\))?\s+"
     r"(?:(?:Today|Yesterday|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,\s*\d{4})?),?\s+)?"
     r"\d{1,2}:\d{2}\s*[AP]M\b[^\n]*$"
+)
+# Zoom OCR sometimes collapses headers to "Katie: message text" on one line.
+# Name pieces stay on one line (\s would otherwise eat the newline before Katie).
+_CHAT_COLON = re.compile(
+    r"(?m)^(?P<name>You|Me|[A-Z][\w'’.-]*(?:[ \t]+[A-Z][\w'’.-]*){0,2}?)\s*:\s+(?P<body>.+)$"
 )
 _CHAT_END = re.compile(r"(?im)^\s*(?:\d+\s+repl(?:y|ies)\b|write a message\b|today\s*$|yesterday\s*$)")
 
@@ -592,9 +610,11 @@ def latest_chat_message(text: str, me: list[str] | None = None) -> tuple[str, st
     writer. @mentions inside the message never count as its author. ("", "") when the screen has
     no chat headers."""
     skip = _me_firsts(me)
+    # Zoom OCR often mixes real headers with later "Name: body" lines. Rank every candidate by
+    # where it ends so a trailing colon line wins over an earlier stamped header.
+    candidates: list[tuple[int, str, str]] = []
     heads = list(_CHAT_HEAD.finditer(text or ""))
-    for index in range(len(heads) - 1, -1, -1):
-        head = heads[index]
+    for index, head in enumerate(heads):
         first = chat_first_name(head.group("name"))
         if head.group("you") or not first or first.lower() in skip:
             continue
@@ -603,8 +623,24 @@ def latest_chat_message(text: str, me: list[str] | None = None) -> tuple[str, st
         cut = _CHAT_END.search(body)
         if cut:
             body = body[:cut.start()]
-        return first, body.strip()
-    return "", ""
+        # A later "Name:" OCR line inside this span belongs to that later message.
+        colon = _CHAT_COLON.search(body)
+        if colon:
+            body = body[:colon.start()]
+        body = body.strip()
+        if body:
+            candidates.append((head.end() + len(body), first, body))
+    for match in _CHAT_COLON.finditer(text or ""):
+        first = chat_first_name(match.group("name"))
+        if not first or first.lower() in skip:
+            continue
+        body = (match.group("body") or "").strip()
+        if body:
+            candidates.append((match.end(), first, body))
+    if not candidates:
+        return "", ""
+    candidates.sort(key=lambda item: item[0])
+    return candidates[-1][1], candidates[-1][2]
 
 
 def addressee_first(text: str, me: list[str] | None = None) -> str:
