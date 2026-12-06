@@ -87,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan(field_text, prior)))
         return 0
     cfg = _cfg(args.route, args.base_url, args.model)
+    # Setup flags alone (no scene) mean onboard — so `run --login cursor` just works.
+    if args.action == "draft" and not args.scene and (
+        args.login or args.scan or args.auto or args.show or args.use or args.connect or args.probe or args.hint
+    ):
+        return cmd_onboard(args, cfg)
     if args.action == "onboard":
         return cmd_onboard(args, cfg)
     if args.action in {"drafts", "sent", "redo"}:

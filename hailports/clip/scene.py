@@ -179,6 +179,12 @@ def scene_from(doc: dict) -> Scene:
         if not isinstance(item, dict):
             continue
         blocks.append(Block(str(item.get("text") or ""), str(item.get("role") or ""), _box(item.get("box"))))
+    # Live Zoom/Teams captures put the readable chat in window_ocr / screen_text, not blocks.
+    ocr = str(doc.get("window_ocr") or doc.get("screen_text") or "").strip()
+    if ocr:
+        already = "\n".join(b.text for b in blocks)
+        if ocr not in already:
+            blocks.append(Block(ocr, "ocr", None))
     caret = doc.get("caret")
     try:
         caret_n = int(caret) if caret is not None and str(caret) != "" else None

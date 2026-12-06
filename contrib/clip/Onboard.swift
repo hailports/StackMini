@@ -1187,6 +1187,20 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         let aiKind = suggestAI["kind"] as? String ?? "none"
         let aiReason = suggestAI["reason"] as? String ?? ""
         if !aiReason.isEmpty { lines.append((aiKind == "none" ? "○ " : "✓ ") + aiReason) }
+        let signed = scanApps.filter {
+            (($0["drives"] as? Bool) ?? false) && (($0["status"] as? String) ?? "") == "signed-in"
+        }
+        if signed.count > 1 {
+            let names = signed.compactMap { ($0["label"] as? String) ?? ($0["name"] as? String) }.filter { !$0.isEmpty }
+            if !names.isEmpty {
+                lines.append("✓ Signed-in CLIs: " + names.joined(separator: ", ") + ". One click wires them; Cursor stays preferred when it is signed in.")
+            }
+        } else if signed.isEmpty && !scanKeys.isEmpty {
+            let names = scanKeys.compactMap { $0["label"] as? String }.filter { !$0.isEmpty }
+            if !names.isEmpty {
+                lines.append("✓ API keys ready: " + names.joined(separator: ", ") + ".")
+            }
+        }
         lines.append(mailApps.isEmpty ? "○ No mail app found." : "✓ " + SetupBoard.appFoundLine(mailApps))
         let chats = chatApps.filter { $0 != "Littlebird" }
         lines.append(chats.isEmpty ? "○ No chat app found." : "✓ " + SetupBoard.appFoundLine(chats))
@@ -1214,7 +1228,19 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             extraHeight = y + 8
             return
         }
-        let go = NSButton(title: autoRunning ? "Setting up…" : "Set up automatically", target: self, action: #selector(runAuto))
+        let goTitle: String
+        if autoRunning {
+            goTitle = "Setting up…"
+        } else if (suggestAI["kind"] as? String) == "app", let name = suggestAI["name"] as? String {
+            goTitle = "Set up with " + (Self.appLabels[name] ?? name)
+        } else if (suggestAI["kind"] as? String) == "api" {
+            goTitle = "Set up with your API key"
+        } else if (suggestAI["kind"] as? String) == "local" {
+            goTitle = "Set up with your local model"
+        } else {
+            goTitle = "Set up automatically"
+        }
+        let go = NSButton(title: goTitle, target: self, action: #selector(runAuto))
         go.frame = NSRect(x: 0, y: y + 4, width: 460, height: 40)
         go.bezelStyle = .rounded
         go.controlSize = .large
