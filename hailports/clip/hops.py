@@ -135,6 +135,11 @@ def endpoints_from(cfg: dict) -> list[dict]:
                 h.get("via") == "http" and str(h.get("base_url") or "").rstrip("/") == local.rstrip("/") for h in hops):
             hops.append({"name": "llm", "via": "http", "base_url": local, "model": str(llm.get("model") or "local")})
         return hops
+    # Named engines with no matching models: do not invent a loopback server. That used to hide a
+    # broken route.yaml (order kept, models wiped) behind "Can't reach your AI model" on :18080.
+    named = [str(n).strip() for n in order if str(n).strip()]
+    if named and isinstance(models, dict) and not any(isinstance(models.get(n), dict) for n in named):
+        return []
     return [{
         "name": "default",
         "via": "http",
@@ -694,6 +699,8 @@ def complete(endpoints: list[dict], messages: list[dict], http=None, ssh=None) -
     """Return reply text and the hop name. Raises ModelOffline if every hop fails."""
     if secret_hold(_user_text(messages)):
         raise ModelOffline("secret")
+    if not endpoints:
+        raise ModelOffline("no engines in route — open setup and connect Cursor, Codex, Claude, or a model")
     http_call = http or _http
     ssh_call = ssh or _ssh
     last = "offline"

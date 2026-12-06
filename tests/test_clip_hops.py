@@ -70,6 +70,13 @@ def test_secret_is_not_sent_to_any_hop():
     assert called == []
 
 
+def test_order_without_models_does_not_invent_loopback():
+    # A route that kept order names after models were wiped used to fall back to :18080 and
+    # look like "model offline" instead of an empty route.
+    assert endpoints_from({"paiste": {"order": ["cursor", "brain"], "models": {}}}) == []
+    assert endpoints_from({"paiste": {"order": ["cursor"], "models": {"cursor": "broken"}}}) == []
+
+
 def test_ssh_argv_is_not_a_shell_and_bad_host_is_dropped():
     argv = ssh_argv("desk", "http://127.0.0.1:8080/v1")
     assert argv[0] == "ssh"
