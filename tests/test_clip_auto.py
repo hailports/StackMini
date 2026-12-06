@@ -37,9 +37,11 @@ def test_scan_prefers_signed_in_app_and_names_keys_only(tmp_path):
                 env={"OPENAI_API_KEY": secret, "GOOGLE_API_KEY": "g-xyz"}, grok="/opt/homebrew/bin/grok")
     assert secret not in json.dumps(doc) and "g-xyz" not in json.dumps(doc)
     assert [k["env"] for k in doc["keys"]] == ["OPENAI_API_KEY", "GOOGLE_API_KEY"]
-    assert doc["suggest"]["ai"]["kind"] == "app" and doc["suggest"]["ai"]["name"] == "codex"
+    assert doc["suggest"]["ai"]["kind"] == "app" and doc["suggest"]["ai"]["name"] == "cursor"
     grok = [a for a in doc["apps"] if a["name"] == "grok"][0]
-    assert grok == {"name": "grok", "installed": True, "status": "installed", "drives": False}
+    assert grok["name"] == "grok" and grok["installed"] is True and grok["drives"] is True
+    assert grok["status"] in {"login", "signed-in", "installed"}
+    assert grok.get("bin") == "/opt/homebrew/bin/grok"
     assert doc["suggest"]["notes"]["kind"] == "folder"
 
 
@@ -170,7 +172,8 @@ def test_auto_adds_every_signed_in_app_and_keeps_codex(tmp_path, monkeypatch):
     }
     scan = _scan(tmp_path, states={"claude": "signed-in", "cursor": "signed-in"})
     updated, summary = board.auto_setup(current, scan, tmp_path / "cfg", tmp_path / "notes", binary="/usr/bin/claude")
-    assert summary["ai"] == "claude"
+    assert summary["ai"] == "cursor"
+    assert updated["preferred"] == "cursor"
     assert updated["order"] == ["claude", "codex", "local", "cursor"]
     assert updated["context_file"] == "/tmp/voice.md"
     assert updated["models"]["local"]["model"] == "qwen"

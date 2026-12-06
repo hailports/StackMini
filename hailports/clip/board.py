@@ -365,7 +365,13 @@ API_PROVIDERS = (
     ("mistral", "Mistral", ("MISTRAL_API_KEY",), "https://api.mistral.ai/v1", "mistral-large-latest"),
     ("deepseek", "DeepSeek", ("DEEPSEEK_API_KEY",), "https://api.deepseek.com/v1", "deepseek-chat"),
 )
-_APP_LABELS = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok"}
+_APP_LABELS = {
+    "claude": "Claude",
+    "codex": "Codex",
+    "cursor": "Cursor",
+    "grok": "Grok",
+    "gemini": "Gemini",
+}
 
 
 def env_keys(env=None) -> list[dict]:
@@ -381,6 +387,28 @@ def env_keys(env=None) -> list[dict]:
     return found
 
 
+def saved_key_rows(home: Path | None = None) -> list[dict]:
+    """API keys already saved under ~/.config/paiste/keys. Names only — never file contents."""
+    root = Path(home) if home is not None else Path.home()
+    folder = root / ".config" / "paiste" / "keys"
+    if not folder.is_dir():
+        return []
+    rows = []
+    try:
+        for path in sorted(folder.iterdir()):
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            try:
+                if path.stat().st_size <= 0:
+                    continue
+            except OSError:
+                continue
+            rows.append({"provider": "saved", "label": "Saved key (" + path.stem + ")", "env": "", "file": path.name})
+    except OSError:
+        return []
+    return rows
+
+
 def _apple_notes(present=None) -> bool:
     if present is not None:
         return bool(present)
@@ -391,7 +419,8 @@ def suggest_setup(apps: list[dict], keys: list[dict], models: list[dict], vaults
     """One AI and one notes pick, each with a plain reason."""
     ai = {"kind": "none", "name": "", "reason": "Nothing is set up yet. Sign in to Claude, Codex, or Cursor, or paste an API key."}
     by_name = {row.get("name"): row for row in apps}
-    picked = next((name for name in _APP_NAMES if (by_name.get(name) or {}).get("status") == "signed-in"), "")
+    prefer = ("cursor",) + tuple(n for n in _APP_NAMES if n != "cursor")
+    picked = next((name for name in prefer if (by_name.get(name) or {}).get("status") == "signed-in"), "")
     if picked:
         ai = {"kind": "app", "name": picked, "reason": _APP_LABELS[picked] + " is signed in on this Mac."}
     elif keys:
@@ -413,18 +442,35 @@ def suggest_setup(apps: list[dict], keys: list[dict], models: list[dict], vaults
 
 
 def _app_rows(status=None, find_bin=None) -> list[dict]:
+    """Installed / signed-in CLIs paisty can drive, plus detect-only helpers."""
     from concurrent.futures import ThreadPoolExecutor
     check = status or app_status
     where = find_bin or app_bin
     names = list(_APP_NAMES)
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(names)))) as pool:
         states = list(pool.map(check, names))
+        bins = list(pool.map(where, names))
     rows = []
-    for name, state in zip(names, states):
-        rows.append({"name": name, "installed": state != "missing", "status": state, "drives": True})
-    grok = where("grok")
-    # hops.py cannot drive a grok CLI yet. Reported, never routed.
-    rows.append({"name": "grok", "installed": bool(grok), "status": "installed" if grok else "missing", "drives": False})
+    for name, state, binary in zip(names, states, bins):
+        rows.append({
+            "name": name,
+            "installed": state != "missing" or bool(binary),
+            "status": state if state != "missing" or not binary else "login",
+            "drives": True,
+            "bin": binary if str(binary).startswith("/") else "",
+            "label": _APP_LABELS.get(name, name.title()),
+        })
+    # Detect-only: shown in setup, not routed until hops can drive them.
+    for name, label in (("gemini", "Gemini"),):
+        binary = where(name)
+        rows.append({
+            "name": name,
+            "installed": bool(binary),
+            "status": "installed" if binary else "missing",
+            "drives": False,
+            "bin": binary if str(binary).startswith("/") else "",
+            "label": label,
+        })
     return rows
 
 
@@ -435,7 +481,7 @@ def scan_setup(home: Path | None = None, read_local=None, hosts=None, read_ssh=N
     picked_hosts = hosts if hosts is not None else _hosts_from_ssh(root)
     found = machine_context(root)
     apps = _app_rows(status, find_bin)
-    keys = env_keys(env)
+    keys = env_keys(env) + saved_key_rows(root)
     models = scan_models(read_local=read_local, hosts=picked_hosts, read_ssh=read_ssh)
     has_notes = _apple_notes(apple_notes)
     return {
@@ -449,7 +495,7 @@ def scan_setup(home: Path | None = None, read_local=None, hosts=None, read_ssh=N
         "littlebird": found["littlebird"],
         "apple_notes": has_notes,
         "apps": apps,
-        "keys": [{"provider": row["provider"], "label": row["label"], "env": row["env"]} for row in keys],
+        "keys": [{"provider": row["provider"], "label": row["label"], "env": row.get("env") or ""} for row in keys],
         "models": models,
         "suggest": suggest_setup(apps, keys, models, found["vaults"], has_notes),
     }
@@ -508,6 +554,9 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
                 continue
         if added:
             picked = suggested if suggested in (out.get("models") or {}) else added
+            # Suggested app (Cursor when signed in) stays preferred even if others were added after.
+            if picked:
+                out["preferred"] = picked
         elif suggested:
             out = use_app(out, suggested, binary)
             picked = suggested
@@ -1580,7 +1629,7 @@ def apply_board(existing: dict | None, answers: dict) -> dict:
     current = dict(existing or {})
     link = str(answers.get("link") or "").strip().lower()
     if link not in {"local", "api", "both", "app"}:
-        raise BoardError("Choose Claude, Codex, Cursor, or custom.")
+        raise BoardError("Choose Claude, Codex, Cursor, Grok, or custom.")
     out = {key: current[key] for key in _KEEP if key in current}
     out["enabled"] = True
     out["copy"] = True
@@ -1680,33 +1729,85 @@ def apply_board(existing: dict | None, answers: dict) -> dict:
     return out
 
 
-_APP_NAMES = ("claude", "codex", "cursor")
+_APP_NAMES = ("claude", "codex", "cursor", "grok")
 
 
 def _wrapper(path: str) -> bool:
-    """Skip the local-first shim. paisty orders the hops itself."""
+    """Skip shims that are not the real CLI. paisty orders the hops itself."""
     try:
-        head = Path(path).read_text(encoding="utf-8", errors="replace")[:180]
+        head = Path(path).read_text(encoding="utf-8", errors="replace")[:400]
     except OSError:
         return False
-    return "local-first-wrapper" in head
+    low = head.lower()
+    # local-first router shim
+    if "local-first-wrapper" in low:
+        return True
+    # Alex's hop-to-mini wrappers in ~/bin (claude/codex) — not the native CLI.
+    if "mac mini by default" in low or "forwarded to the mini" in low:
+        return True
+    if "run on this machine" in low and "tmux session on the mini" in low:
+        return True
+    return False
 
 
 def app_bin(name: str) -> str:
     """Absolute path. The menu app does not inherit a full shell path."""
     import os
+    env_key = {
+        "claude": "CLAUDE_REAL_BIN",
+        "codex": "CODEX_REAL_BIN",
+        "cursor": "CURSOR_REAL_BIN",
+        "grok": "GROK_REAL_BIN",
+    }.get(name, "")
+    if env_key:
+        forced = str(os.environ.get(env_key) or "").strip()
+        if forced.startswith("/") and ".." not in forced and os.path.isfile(forced) and os.access(forced, os.X_OK):
+            if not _wrapper(forced):
+                return forced
     home = str(Path.home())
-    folders = [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+    folders = [
+        home + "/.local/bin",
+        home + "/.grok/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        home + "/bin",
+    ]
     folders.extend(part for part in os.environ.get("PATH", "").split(":") if part)
-    names = ("agent", "cursor-agent") if name == "cursor" else (name,)
+    if name == "cursor":
+        names = ("agent", "cursor-agent")
+    elif name == "grok":
+        # Prefer the real Grok Build binary; skip the local-first shim in ~/.local/bin.
+        names = ("grok",)
+    else:
+        names = (name,)
+    seen = set()
     for folder in folders:
+        if folder in seen:
+            continue
+        seen.add(folder)
         for candidate in names:
             found = str(Path(folder) / candidate)
             if not os.path.isfile(found) or not os.access(found, os.X_OK):
                 continue
             if ".." in found or _wrapper(found):
                 continue
-            return found
+            # Resolve symlinks so setup shows the real binary.
+            try:
+                real = str(Path(found).resolve())
+            except OSError:
+                real = found
+            if ".." in real:
+                continue
+            return real
+    # Claude Code often lives under OpenBot's versioned runtime when PATH only has shims.
+    if name == "claude":
+        root = Path.home() / "Library/Application Support/OpenBot/provider-runtimes/claude/darwin-arm64"
+        if root.is_dir():
+            versions = sorted((d for d in root.iterdir() if d.is_dir()), reverse=True)
+            for ver in versions:
+                cand = ver / "bin" / "claude"
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    return str(cand)
     return ""
 
 
@@ -1764,12 +1865,14 @@ def _prefer_connected_app(current: dict, order: list, models: dict, answers: dic
 
 
 def _hop_rank(spec: dict) -> int:
-    """claude, then codex, then other paid APIs, then local or brain, then cursor."""
+    """claude, then codex, then grok/APIs, then local or brain, then cursor."""
     via = str((spec or {}).get("via") or "")
     if via == "claude":
         return 0
     if via == "codex":
         return 1
+    if via == "grok":
+        return 2
     if via == "cursor":
         return 4
     if _local_spec(spec or {}):
@@ -1815,10 +1918,10 @@ def _premium_after_local(current: dict, order: list, models: dict) -> tuple[list
 
 
 def use_app(current: dict, name: str, binary: str = "") -> dict:
-    """Add one signed-in app. Mail, notes, and context stay. Order is claude, codex, local or brain, then cursor."""
+    """Add one signed-in app. Mail, notes, and context stay. Other CLIs stay; preferred becomes this one."""
     picked = (name or "").strip().lower()
     if picked not in _APP_NAMES:
-        raise BoardError("Choose Claude, Codex, or Cursor.")
+        raise BoardError("Choose Claude, Codex, Cursor, or Grok.")
     path = (binary or "").strip() or app_bin(picked)
     if not path.startswith("/") or ".." in path:
         raise BoardError("That app is not on this Mac.")
@@ -1830,7 +1933,10 @@ def use_app(current: dict, name: str, binary: str = "") -> dict:
         spec = old_models.get(hop)
         if not isinstance(spec, dict):
             continue
-        if _local_spec(spec) or (_premium_spec(spec) and str(spec.get("via") or "") not in _APP_NAMES):
+        via = str(spec.get("via") or "")
+        if via == picked:
+            continue
+        if _local_spec(spec) or _premium_spec(spec):
             order.append(hop)
             models[hop] = spec
     models[picked] = {
@@ -1847,6 +1953,7 @@ def use_app(current: dict, name: str, binary: str = "") -> dict:
     out["copy"] = True
     out["order"] = order
     out["models"] = models
+    out["preferred"] = picked
     return out
 
 
@@ -1875,6 +1982,8 @@ def start_login(name: str) -> str:
         argv = [binary, "login"]
     elif picked == "cursor":
         argv = [binary, "login"]
+    elif picked == "grok":
+        argv = [binary, "login"]
     else:
         return "missing"
     subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -1888,6 +1997,13 @@ def app_status(name: str) -> str:
     binary = app_bin(name)
     if not binary:
         return "missing"
+    if name == "grok":
+        # Auth lives in ~/.grok/auth.json. Existence only — never read the file.
+        auth = Path.home() / ".grok" / "auth.json"
+        try:
+            return "signed-in" if auth.is_file() and auth.stat().st_size > 0 else "login"
+        except OSError:
+            return "login"
     if name == "claude":
         argv = [binary, "auth", "status"]
     elif name == "codex":

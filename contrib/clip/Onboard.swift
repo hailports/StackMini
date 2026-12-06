@@ -294,7 +294,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         link = (doc["link"] as? String) ?? "api"
         if !["local", "api", "both", "app"].contains(link) { link = "api" }
         pickedApp = doc["app"] as? String ?? ""
-        if !["claude", "codex", "cursor", "starter"].contains(pickedApp) { pickedApp = "" }
+        if !["claude", "codex", "cursor", "grok", "starter"].contains(pickedApp) { pickedApp = "" }
         showCustom = false
         if let rows = doc["locals"] as? [[String: Any]], !rows.isEmpty {
             locals = rows.map { row in
@@ -641,7 +641,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         let apiCount = apis.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
         let model: String
         if !pickedApp.isEmpty {
-            let name = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "starter": "paisty's starter AI"][pickedApp] ?? pickedApp
+            let name = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok", "starter": "paisty's starter AI"][pickedApp] ?? pickedApp
             if pickedApp == "starter" {
                 model = "paisty's starter AI is the model a click asks. It runs on paisty's server, stores nothing, and is capped per day. Connect your own AI anytime for unlimited drafts that stay private."
             } else if localCount == 0 {
@@ -715,14 +715,22 @@ final class SetupBoard: NSObject, NSWindowDelegate {
     static let starterNote = "Runs on paisty's server, not on this Mac. The text you select is sent there to draft and is not stored. Capped per day. For drafts that never leave this Mac, connect a local model (Ollama, LM Studio, oMLX) or your own AI."
 
     func aiPage() {
-        var y = choiceButton("Start now (paisty's starter AI)", "starter", 0)
+        var y = cliDetectBlock(0)
+        y = choiceButton("Start now (paisty's starter AI)", "starter", y)
         y = caption(Self.starterNote, y, loud: true)
-        y = choiceButton("Connect Claude", "claude", y)
-        y = choiceButton("Connect ChatGPT / Codex", "codex", y)
-        y = choiceButton("Connect Cursor", "cursor", y)
-        y = choiceButton(showCustom ? "API key" : "Use an API key", "custom", y)
+        y = choiceButton(cliButtonTitle("cursor", "Connect Cursor"), "cursor", y)
+        y = choiceButton(cliButtonTitle("claude", "Connect Claude"), "claude", y)
+        y = choiceButton(cliButtonTitle("codex", "Connect ChatGPT / Codex"), "codex", y)
+        y = choiceButton(cliButtonTitle("grok", "Connect Grok"), "grok", y)
+        y = choiceButton(showCustom ? "API key ▾" : "Use an API key (OpenAI, Anthropic, Gemini, xAI…)", "custom", y)
         if showCustom {
-            y = caption("Pick the service. The address and model fill in. You can change the model.", y)
+            y = caption("Pick the service. The address and model fill in. You can change the model. The key is saved on this Mac only (0600).", y)
+            if !scanKeys.isEmpty {
+                let names = scanKeys.compactMap { $0["label"] as? String }.filter { !$0.isEmpty }
+                if !names.isEmpty {
+                    y = caption("Already on this Mac: " + names.joined(separator: ", ") + ".", y)
+                }
+            }
             for (i, row) in apis.enumerated() {
                 y = providerPopup(i, row.url, y)
                 y = field("api-url-\(i)", "https://…/v1", row.url, y)
@@ -740,6 +748,56 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             y = localAssist(y)
         }
         extraHeight = y + 8
+    }
+
+    /// Status of one scanned CLI. Empty when the scan has not finished.
+    func cliRow(_ name: String) -> [String: Any]? {
+        scanApps.first { ($0["name"] as? String) == name }
+    }
+
+    func cliButtonTitle(_ name: String, _ base: String) -> String {
+        guard let row = cliRow(name) else { return base }
+        let status = (row["status"] as? String) ?? ""
+        if status == "signed-in" { return base + " — signed in" }
+        if status == "login" { return base + " — installed, sign in" }
+        if (row["installed"] as? Bool) == true { return base + " — installed" }
+        return base + " — not installed"
+    }
+
+    func cliDetectBlock(_ y: CGFloat) -> CGFloat {
+        if scanning && !scanned {
+            return caption("Looking for Claude, Codex, Cursor, Grok, and API keys on this Mac…", y)
+        }
+        var y = y
+        let drive = scanApps.filter { ($0["drives"] as? Bool) ?? false }
+        if drive.isEmpty && scanKeys.isEmpty {
+            return caption("No AI CLI found yet. Connect one below, or paste an API key.", y)
+        }
+        y = caption("On this Mac right now:", y)
+        for row in drive {
+            let name = (row["name"] as? String) ?? ""
+            let label = (row["label"] as? String) ?? (Self.appLabels[name] ?? name)
+            let status = (row["status"] as? String) ?? ""
+            let mark: String
+            if status == "signed-in" { mark = "✓ " + label + " signed in" }
+            else if status == "login" { mark = "○ " + label + " installed — sign in to use it" }
+            else if (row["installed"] as? Bool) == true { mark = "○ " + label + " installed" }
+            else { mark = "○ " + label + " not installed" }
+            y = caption(mark, y)
+        }
+        for row in scanApps where !((row["drives"] as? Bool) ?? true) {
+            let label = (row["label"] as? String) ?? (row["name"] as? String) ?? ""
+            if (row["installed"] as? Bool) == true {
+                y = caption("○ " + label + " found (API key path for now)", y)
+            }
+        }
+        if !scanKeys.isEmpty {
+            let names = scanKeys.compactMap { $0["label"] as? String }.filter { !$0.isEmpty }
+            if !names.isEmpty {
+                y = caption("✓ API keys ready: " + names.joined(separator: ", "), y)
+            }
+        }
+        return y
     }
 
     func providerPopup(_ index: Int, _ url: String, _ y: CGFloat) -> CGFloat {
@@ -925,7 +983,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             }
             return
         }
-        guard ["claude", "codex", "cursor"].contains(name) else { return }
+        guard ["claude", "codex", "cursor", "grok"].contains(name) else { return }
         statusField.stringValue = "Checking the login on this Mac."
         DispatchQueue.global(qos: .userInitiated).async {
             let done = SetupBoard.run(["onboard", "--connect", name])
@@ -937,7 +995,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
                     if wrote == "using" {
                         self.pickedApp = name
                         self.showCustom = false
-                        let label = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor"][name] ?? name
+                        let label = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok"][name] ?? name
                         self.statusField.stringValue = "A click will use " + label + "."
                         self.render()
                     } else {
@@ -1114,7 +1172,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         render()
     }
 
-    static let appLabels = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok"]
+    static let appLabels = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok", "gemini": "Gemini"]
 
     static func appFoundLine(_ names: [String]) -> String {
         let clean = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -1396,6 +1454,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             "claude": "https://claude.ai/login",
             "codex": "https://chatgpt.com/",
             "cursor": "https://cursor.com/login",
+            "grok": "https://grok.x.ai/",
         ]
         guard let raw = pages[name], let url = URL(string: raw) else { return }
         NSWorkspace.shared.open(url)

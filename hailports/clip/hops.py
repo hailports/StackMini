@@ -98,7 +98,7 @@ def endpoints_from(cfg: dict) -> list[dict]:
                 hop = {"name": str(name), "via": "starter", "base_url": url, "model": "starter"}
                 hops.append(hop)
                 _STARTER_CFG[:] = [{"paiste": {"license": str(paiste.get("license") or "")}}]
-            elif via in {"cursor", "claude", "codex"}:
+            elif via in {"cursor", "claude", "codex", "grok"}:
                 binary = str(spec.get("bin") or "").strip()
                 if not binary.startswith("/") or ".." in binary:
                     continue
@@ -572,6 +572,31 @@ def _cursor(endpoint: dict, messages: list[dict]) -> str:
     return text
 
 
+def grok_argv(binary: str, prompt: str) -> list[str]:
+    """Single-turn Grok Build. Prints the reply and exits; no tools."""
+    return [binary, "-p", prompt, "--permission-mode", "dontAsk", "--output-format", "plain"]
+
+
+def _grok(endpoint: dict, messages: list[dict]) -> str:
+    """Ask the Grok CLI already signed in on this Mac."""
+    binary = str(endpoint.get("bin") or "")
+    if not _bin_ok(binary):
+        raise ModelOffline("grok")
+    system, user = _split_messages(messages)
+    import tempfile
+    prompt = joined_prompt(system, user)
+    argv = grok_argv(binary, prompt)
+    limit = min(int(endpoint.get("timeout_s") or 60), 90)
+    with tempfile.TemporaryDirectory(prefix="paisty-grok-") as quiet:
+        done = run_group(argv, cwd=quiet, timeout=limit, env=premium_env())
+    if done.returncode != 0:
+        raise ModelOffline("grok hop failed")
+    text = only_reply((done.stdout or b"").decode("utf-8", "replace"))
+    if not text:
+        raise ModelOffline("grok empty")
+    return text
+
+
 CURSOR_TIMEOUT_S = 45
 CURSOR_TIMEOUT_MAX_S = 60  # a hung Cursor CLI hands the draft to the next engine fast
 SLOW_S = 40  # a Cursor call slower than this is not asked again for the same draft
@@ -584,7 +609,7 @@ _SLOW: set = set()
 _LOG: list[dict] = []
 _DEPTH = [0]
 LOG_ROW_CHARS = 240_000   # per draft; the newest request is always kept whole
-_CLI_VIA = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor"}
+_CLI_VIA = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor", "grok": "Grok"}
 
 
 def _part_text(content) -> str:
@@ -722,6 +747,8 @@ def complete(endpoints: list[dict], messages: list[dict], http=None, ssh=None) -
                 text = _codex(endpoint, messages)
             elif via == "cursor":
                 text = _cursor(endpoint, messages)
+            elif via == "grok":
+                text = _grok(endpoint, messages)
             elif via == "starter":
                 text = _starter(endpoint, messages)
             else:
