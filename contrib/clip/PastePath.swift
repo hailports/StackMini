@@ -3,7 +3,8 @@ import ApplicationServices
 
 /// Paste-path helpers shared by the menu app and its harness test.
 /// Nothing here presses Return or sends anything. Cmd-V only lands in the app
-/// that owns the remembered field, and only when that app is frontmost.
+/// that owns the remembered field, and only when that app is frontmost
+/// (Stage Manager: also raise the remembered window out of the strip).
 enum PastePath {
     // MARK: debug log (~/.config/paiste/paste-debug.log, 0600, capped)
 
@@ -123,15 +124,31 @@ enum PastePath {
     }
 
     /// Bring the target app forward and wait until it really is frontmost.
+    /// Stage Manager often leaves the window in the strip after a bare activate; ask for all
+    /// windows and set AXFrontmost so the remembered compose window can take keystrokes again.
     static func ensureFront(_ pid: pid_t) -> Bool {
         if frontPID() == pid { return true }
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
-        app.activate(options: [.activateIgnoringOtherApps])
-        for _ in 0..<12 {
+        // macOS 14+: activateIgnoringOtherApps is a no-op; activateAllWindows restores Stage Manager windows.
+        if #available(macOS 14.0, *) {
+            app.activate(options: [.activateAllWindows])
+        } else {
+            app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        // Stage Manager animations are slower than a normal focus change.
+        for _ in 0..<24 {
             Thread.sleep(forTimeInterval: 0.08)
             if frontPID() == pid { return true }
+            if #available(macOS 14.0, *) {
+                app.activate(options: [.activateAllWindows])
+            } else {
+                app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+            }
         }
-        return frontPID() == pid
+        let ok = frontPID() == pid
+        if !ok { note("  ensureFront failed pid=\(pid) front=\(frontPID())") }
+        return ok
     }
 
     // MARK: same-app window guard
@@ -168,8 +185,17 @@ enum PastePath {
             note("  window unknown: no same-app guard")
             return true
         }
+        // Stage Manager may have minimized or staged the window away; undo that first.
+        AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         guard let cur = focusedWindow(pid) else {
-            note("  focused window unknown: no same-app guard")
+            note("  focused window unknown: raising remembered window")
+            AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, win)
+            for _ in 0..<16 {
+                Thread.sleep(forTimeInterval: 0.06)
+                if let now = focusedWindow(pid), CFEqual(now, win) { return true }
+            }
             return true
         }
         if CFEqual(cur, win) { return true }
@@ -177,12 +203,13 @@ enum PastePath {
         AXUIElementPerformAction(win, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, win)
-        for _ in 0..<10 {
-            Thread.sleep(forTimeInterval: 0.05)
+        for _ in 0..<16 {
+            Thread.sleep(forTimeInterval: 0.06)
             if let now = focusedWindow(pid), CFEqual(now, win) {
                 note("  remembered window is focused again")
                 return true
             }
+            AXUIElementPerformAction(win, kAXRaiseAction as CFString)
         }
         note("  remembered window did not come back: no paste")
         return false
@@ -301,6 +328,8 @@ enum PastePath {
             note("  web field: skip AX text set (no-op on WebKit), use Cmd-V")
         }
         // Last resort: Cmd-V into the remembered app, only when it is frontmost.
+        // Under Stage Manager the app can look frontmost while the compose window is still staged away.
+        _ = refocusWindow(of: el, pid: pid)
         guard ensureFront(pid) else {
             note("  cmdv skipped: target app not frontmost")
             return nil

@@ -230,6 +230,27 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         updateGlow(scene: scene, usable: ok, pid: frontPID)
     }
 
+    /// Snapshot the front app and its focused reply box right as the user clicks paisty.
+    /// Stage Manager and long drafts must not depend on the short poll window alone.
+    func captureFrontTarget() {
+        guard AXIsProcessTrusted() else { return }
+        let pid = PastePath.frontPID()
+        guard pid != 0, let app = NSRunningApplication(processIdentifier: pid), !Self.skipsFront(app) else { return }
+        frontPID = pid
+        if let field = Self.focusedInput(pid: pid) {
+            pasteTarget = field
+            pastePID = pid
+            pasteAt = Date()
+        }
+    }
+
+    /// The reply box remembered for this app, if it is still alive. No short TTL: drafts take longer
+    /// than a few seconds, and Stage Manager must not drop the target mid-wait.
+    func rememberedField(for pid: pid_t) -> AXUIElement? {
+        guard pid != 0, pastePID == pid, let field = pasteTarget, Self.alive(field, pid: pid) else { return nil }
+        return field
+    }
+
     // MARK: reply hint
 
     var glowOn: Bool { UserDefaults.standard.bool(forKey: Self.glowKey) }
@@ -497,6 +518,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     @objc func click() {
+        captureFrontTarget()
         let event = NSApp.currentEvent
         let gesture = event?.type == .rightMouseUp || event?.modifierFlags.contains(.option) == true
         let window = Self.windowKey(pid: frontPID)
@@ -668,7 +690,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         let cachedAt = lastGoodAt
         let cachedPID = lastPID
         let pid = frontPID
-        let field = (pastePID == pid && Date().timeIntervalSince(pasteAt) < 8) ? pasteTarget : nil
+        let field = rememberedField(for: pid)
         DispatchQueue.global(qos: .userInitiated).async {
             var scene = pid == 0 ? "{}" : Self.scene(of: pid)
             if pid == cachedPID, Date().timeIntervalSince(cachedAt) < 8 {
@@ -742,6 +764,9 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             var remembered: AXUIElement?
             if let field, Self.alive(field, pid: pid) {
                 remembered = field
+                // Bring the staged window back before writing; AX alone often fails while Stage Manager hides it.
+                _ = PastePath.ensureFront(pid)
+                _ = PastePath.refocusWindow(of: field, pid: pid)
                 if let won = Self.insert(text, into: field, pid: pid) { path = won }
             }
             // The remembered box is still open but the paste was refused (focus moved to another
@@ -1008,8 +1033,9 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     func showMenu() {
+        captureFrontTarget()
         let pid = frontPID
-        let field = (pastePID == pid && Date().timeIntervalSince(pasteAt) < 8) ? pasteTarget : nil
+        let field = rememberedField(for: pid)
         DispatchQueue.global(qos: .userInitiated).async {
             let drafts = Self.loadDrafts()
             let target = AXIsProcessTrusted() && pid != 0 ? Self.focusedInput(pid: pid) : nil
@@ -1611,10 +1637,33 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         // miss it. Only on the paste path (deep), and only after they return nothing,
         // search the window for the body field. This cannot change an app that already
         // resolved a target above.
-        if deep,
-           let window = element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute),
-           let found = bestEditable(in: window) {
-            return found
+        if deep {
+            var windows: [AXUIElement] = []
+            if let focused = element(app, kAXFocusedWindowAttribute) { windows.append(focused) }
+            if let main = element(app, kAXMainWindowAttribute) { windows.append(main) }
+            // Stage Manager: the compose window may still be in the strip while another window
+            // reports as focused. Walk AXWindows and pick the best editable body.
+            var raw: CFTypeRef?
+            if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+               let list = raw as? [AXUIElement] {
+                windows.append(contentsOf: list.prefix(12))
+            }
+            var best: AXUIElement?
+            var bestScore: Double = -1
+            var unique: [AXUIElement] = []
+            for window in windows {
+                if unique.contains(where: { CFEqual($0, window) }) { continue }
+                unique.append(window)
+            }
+            for window in unique {
+                guard let found = bestEditable(in: window) else { continue }
+                let dims = box(found)
+                let area = (dims["w"] ?? 0) * (dims["h"] ?? 0)
+                var score = area
+                if (str(found, kAXRoleAttribute) ?? "") == "AXTextArea" { score += 5_000_000 }
+                if score > bestScore { bestScore = score; best = found }
+            }
+            if let best { return best }
         }
         return nil
     }
@@ -1706,9 +1755,20 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
 
     static func activate(_ pid: pid_t) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        let activate: () -> Void = {
+            if #available(macOS 14.0, *) {
+                app.activate(options: [.activateAllWindows])
+            } else {
+                app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+            }
+        }
         if !app.isActive {
-            app.activate(options: [.activateIgnoringOtherApps])
-            Thread.sleep(forTimeInterval: 0.18)
+            activate()
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            // Stage Manager needs a beat to bring the staged window back on screen.
+            Thread.sleep(forTimeInterval: 0.28)
+        } else {
+            activate()
         }
     }
 
@@ -1834,7 +1894,12 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     static func clickPaste(pid: pid_t, at point: CGPoint) -> Bool {
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        {
+            if let app = NSRunningApplication(processIdentifier: pid) {
+                if #available(macOS 14.0, *) { app.activate(options: [.activateAllWindows]) }
+                else { app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows]) }
+            }
+        }()
         Thread.sleep(forTimeInterval: 0.16)
         guard let source = CGEventSource(stateID: .combinedSessionState) else { return false }
         let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)
