@@ -1742,7 +1742,7 @@ def _wrapper(path: str) -> bool:
     # local-first router shim
     if "local-first-wrapper" in low:
         return True
-    # Alex's hop-to-mini wrappers in ~/bin (claude/codex) — not the native CLI.
+    # hop-to-local wrappers in ~/bin (claude/codex) — not the native CLI.
     if "mac mini by default" in low or "forwarded to the mini" in low:
         return True
     if "run on this machine" in low and "tmux session on the mini" in low:
