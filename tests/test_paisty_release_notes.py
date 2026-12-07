@@ -84,3 +84,15 @@ def test_rebuild_and_leak_patterns(tmp_path):
     run(repo, src, out, "1.1.1", 10, env={"LEAK_PATTERNS": "secretword"})
     e = json.loads(out.read_text())["entries"][0]
     assert e["notes"] == [] and e.get("hidden")
+
+
+def test_first_run_with_no_feed_publishes_no_note(tmp_path):
+    repo = repo_with(tmp_path)
+    commit(repo, "contrib/clip/a.txt", "paisty: an old change")
+    src, out = tmp_path / "in.json", tmp_path / "out.json"
+    run(repo, src, out, "1.1.1", 10)
+    e = json.loads(out.read_text())["entries"][0]
+    assert e["notes"] == [] and e.get("hidden") and e["sha_full"]
+    commit(repo, "contrib/clip/b.txt", "paisty: new change")
+    run(repo, out, out, "1.1.2", 20)
+    assert json.loads(out.read_text())["entries"][0]["notes"] == ["New change."]

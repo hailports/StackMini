@@ -61,7 +61,11 @@ def collect(repo, prev_sha, paths):
         ok = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", prev_sha, "HEAD"]).returncode == 0
         if ok:
             rng = [f"{prev_sha}..HEAD"]
-    args = ["log", "--first-parent", "--reverse", "--format=%H%x1f%s%x1f%b%x1e", *(rng or ["-1"]), "--", *paths]
+    if not rng:
+        # No earlier release to measure from (first run, or the history was rewritten): publish nothing
+        # rather than guess which old commit this release is about.
+        return []
+    args = ["log", "--first-parent", "--reverse", "--format=%H%x1f%s%x1f%b%x1e", *rng, "--", *paths]
     out = git(repo, *args)
     notes = []
     for rec in out.split("\x1e"):
