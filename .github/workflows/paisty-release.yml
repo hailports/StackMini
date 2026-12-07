@@ -56,7 +56,7 @@ jobs:
           HAILPORTS_PROMPT: plain
         run: |
           python -m pip install -q -e ".[dev]" cryptography
-          python -m pytest -q tests/test_clip_compose.py tests/test_clip_hops.py tests/test_clip.py tests/test_clip_owndraft.py tests/test_clip_pulse_swift.py tests/test_clip_license.py tests/test_clip_locks.py tests/test_clip_setup_persist.py tests/test_clip_shape.py tests/test_clip_stage_manager.py tests/test_clip_ocr_scene.py
+          python -m pytest -q tests/test_clip_compose.py tests/test_clip_hops.py tests/test_clip.py tests/test_clip_owndraft.py tests/test_clip_pulse_swift.py tests/test_clip_license.py tests/test_clip_locks.py tests/test_clip_setup_persist.py tests/test_clip_shape.py tests/test_clip_stage_manager.py tests/test_clip_ocr_scene.py tests/test_paisty_release_notes.py
       - name: bundled python
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -206,6 +206,32 @@ jobs:
           curl -s -o dist/served.dmg --aws-sigv4 "aws:amz:auto:s3" --user "$R2_ID:$R2_SECRET" "$R2_ENDPOINT/paisty.dmg"
           if [ "$(shasum -a 256 < dist/served.dmg)" != "$(shasum -a 256 < dist/paisty.dmg)" ]; then echo "R2 paisty.dmg is not this build"; exit 1; fi
           echo "form download serves $PAISTY_VERSION ($PAISTY_BUILD)"
+      # paisty.com/changelog reads updates/changelog.json, so every published release lands on the site
+      # with no manual step. Notes come from the release commits (see scripts/paisty_release_notes.py).
+      # Not continue-on-error: a failure here must show up as a red run, not a silently stale page.
+      - name: publish changelog entry
+        if: env.PAISTY_PUBLISH == '1'
+        env:
+          R2_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT: ${{ secrets.R2_ACCOUNT_ID }}
+          LEAK_PATTERNS: ${{ secrets.PAISTY_LEAK_PATTERNS }}
+        run: |
+          set -eu
+          R2_ENDPOINT="https://$R2_ACCOUNT.r2.cloudflarestorage.com/paisty-downloads"
+          code=$(curl -s -o dist/changelog.in.json -w "%{http_code}" --aws-sigv4 "aws:amz:auto:s3" --user "$R2_ID:$R2_SECRET" \
+            "$R2_ENDPOINT/updates/changelog.json")
+          case "$code" in
+            200) ;;
+            404) echo '{"entries":[]}' > dist/changelog.in.json ;;
+            *) echo "could not read the changelog feed ($code)"; exit 1 ;;
+          esac
+          python scripts/paisty_release_notes.py --in dist/changelog.in.json --out dist/changelog.json \
+            --version "$PAISTY_VERSION" --build "$PAISTY_BUILD" --repo .
+          code=$(curl -s -o /dev/null -w "%{http_code}" --aws-sigv4 "aws:amz:auto:s3" --user "$R2_ID:$R2_SECRET" \
+            -H "content-type: application/json" -T dist/changelog.json "$R2_ENDPOINT/updates/changelog.json")
+          echo "updates/changelog.json $code"
+          [ "$code" = "200" ]
       - name: remove signing keychain
         if: always() && env.PAISTY_SIGN_KEYCHAIN != ''
         run: |
