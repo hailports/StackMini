@@ -1174,6 +1174,17 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         sender.state = on ? .on : .off
     }
 
+    /// Menu label for a model. A full model with MTP in its name (multi-token prediction, faster
+    /// drafts) gets a small " · MTP" tag; the name sent back to route.yaml is unchanged.
+    static func modelLabel(_ name: String) -> String {
+        let tokens = name.lowercased().split(whereSeparator: { "-_/.:".contains($0) }).map(String.init)
+        let aux: Set<String> = ["draft", "drafter", "embed", "embedding", "embeddings"]
+        if tokens.contains("mtp") && aux.isDisjoint(with: tokens) {
+            return name + " · MTP"
+        }
+        return name
+    }
+
     static func modelDoc(_ out: String) -> [String: Any] {
         let line = out.split(separator: "\n").last.map(String.init) ?? ""
         return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
@@ -1202,7 +1213,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         let switchable = doc["switchable"] as? Bool ?? false
         sub.addItem(header("On " + (doc["where"] as? String ?? "this Mac")))
         for name in names {
-            let row = NSMenuItem(title: name, action: switchable ? #selector(modelChosen(_:)) : nil, keyEquivalent: "")
+            let row = NSMenuItem(title: Self.modelLabel(name), action: switchable ? #selector(modelChosen(_:)) : nil, keyEquivalent: "")
             row.target = self
             row.representedObject = name
             row.state = name == current ? .on : .off

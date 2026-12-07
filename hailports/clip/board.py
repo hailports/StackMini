@@ -132,13 +132,30 @@ _REMOTE_ENDPOINTS = (
 )
 
 
-# Listed by a server but not a chat model, or not loadable on its own (oMLX lists MTP heads it
-# cannot load). Never picked first; a server that lists only these is not offered as the AI.
-_AUX_MODEL = re.compile(r"(?i)(?:^|[-_/.:])(?:embed|embedding|embeddings|rerank|reranker|mtp|draft|whisper|tts|bge)(?:[-_/.:]|$)")
+# Listed by a server but not a chat model: embeddings, rerankers, and draft-only helper models
+# (a speculative draft or drafter cannot write a reply on its own). Never picked first; a server
+# that lists only these is not offered as the AI.
+# An MTP tag in a full model's name (Qwen4-35B-A3B-oQ4e-mtp, Qwen3.8-27B-MTP-4bit) means the model
+# carries multi-token-prediction heads and drafts faster. Those are chat models and are offered;
+# setup only ranks them after plain chat models, so auto-setup does not switch to one by itself.
+_AUX_MODEL = re.compile(r"(?i)(?:^|[-_/.:])(?:embed|embedding|embeddings|rerank|reranker|draft|drafter|whisper|tts|bge)(?:[-_/.:]|$)")
+_MTP_MODEL = re.compile(r"(?i)(?:^|[-_/.:])mtp(?:[-_/.:]|$)")
 
 
 def aux_model(name: str) -> bool:
     return bool(_AUX_MODEL.search(name or ""))
+
+
+def mtp_model(name: str) -> bool:
+    """A chat model whose name says it has MTP (multi-token prediction) heads."""
+    return bool(_MTP_MODEL.search(name or "")) and not aux_model(name)
+
+
+def _model_rank(name: str) -> int:
+    """Sort key: plain chat models, then MTP chat models, then auxiliary models."""
+    if aux_model(name):
+        return 2
+    return 1 if mtp_model(name) else 0
 
 
 def model_ids(body: str, limit: int = 4) -> list[str]:
@@ -162,7 +179,7 @@ def model_ids(body: str, limit: int = 4) -> list[str]:
             name = str(row.get(field) or "").strip()
             if _model_ok(name) and name not in names:
                 names.append(name)
-    names.sort(key=aux_model)  # stable: chat models keep the server's order
+    names.sort(key=_model_rank)  # stable: plain chat, then MTP chat, then auxiliary
     return names[:limit]
 
 
@@ -252,7 +269,8 @@ def scan_models(read_local=None, hosts=None, read_ssh=None) -> list[dict]:
         if not body or not body.lstrip().startswith("{"):
             return
         # One row per chat model, so a server with several can be picked from. Embedding,
-        # reranker and MTP heads cannot write a reply and are never offered.
+        # reranker and draft-only helper models cannot write a reply and are never offered.
+        # Full models with MTP in the name are chat models and are offered.
         names = [name for name in model_ids(body, limit=PER_SERVER) if not aux_model(name)]
         names.sort(key=lambda name: name not in warm)  # loaded now beats a cold load
         for name in names:
