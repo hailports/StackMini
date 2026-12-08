@@ -395,7 +395,7 @@ def test_onboarding_copy_matches_the_p_icon_and_the_toggle():
     assert '"Mail: "' not in onboard
     assert '"Chat: "' not in onboard
     assert 'title: "Look things up before drafting"' in menu
-    assert "left-click the p icon to draft" in menu
+    assert "left-click the p icon, or press Control-Option-P, to draft" in menu
     example = Path(__file__).resolve().parents[1] / "config.example.yaml"
     assert "lookups: off" in example.read_text(encoding="utf-8")
 

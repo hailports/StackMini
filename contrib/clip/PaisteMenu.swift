@@ -1,5 +1,6 @@
 import Cocoa
 import ApplicationServices
+import Carbon
 import ScreenCaptureKit
 import Vision
 import os
@@ -19,6 +20,13 @@ func paisteCommand() -> String {
     }
     if !set.isEmpty { return set }
     return "hailports"
+}
+
+/// Carbon hot key. A free function so it can be a C callback. It does not prompt and it sends nothing.
+private func paisteHotKeyPressed(_ next: EventHandlerCallRef?, _ event: EventRef?, _ user: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let user else { return noErr }
+    Unmanaged<PaisteApp>.fromOpaque(user).takeUnretainedValue().draftFromHotkey()
+    return noErr
 }
 
 /// One click on the menu-bar paperclip. The reply is pasted into the focused text field when that field can take it. Otherwise it stays on the clipboard. Nothing is sent.
@@ -99,7 +107,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         button?.image = mark
         button?.imagePosition = .imageOnly
         button?.imageScaling = .scaleProportionallyDown
-        button?.toolTip = "paisty"
+        button?.toolTip = Self.idleTip
         button?.target = self
         button?.action = #selector(click)
         button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -107,7 +115,10 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         // Set up users never get the onboarding again; a grant lost to an update gets one small step.
+        // The explanation window is on screen before the shortcut is registered. RegisterEventHotKey
+        // does not prompt, and it does not need Accessibility.
         showSetupStep()
+        registerDraftHotkey()
         UserDefaults.standard.register(defaults: [Self.glowKey: true])
         PaistyUpdater.shared.isBusy = { [weak self] in self?.busy ?? false }
         PaistyUpdater.shared.start()
@@ -196,7 +207,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             }
             board.refreshTrust()
             if AXIsProcessTrusted(), self.item?.button?.toolTip == "Copied. Turn on Accessibility to paste automatically." {
-                self.item?.button?.toolTip = "paisty"
+                self.item?.button?.toolTip = PaisteApp.idleTip
                 self.item?.button?.image = self.mark
             }
         }
@@ -334,7 +345,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         glowStart = Date()
         pulse.send(.hintOn)
         button.image = glowMark
-        button.toolTip = "A reply may be needed — click to draft"
+        button.toolTip = "A reply may be needed — click, or press " + DraftHotkey.label + ", to draft"
         glowTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
             guard let self, let button = self.item?.button else { return }
             if self.busy || self.spinTimer != nil {
@@ -357,7 +368,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             button.alphaValue = 1
             if spinTimer == nil && button.image === glowMark {
                 button.image = mark
-                button.toolTip = "paisty"
+                button.toolTip = PaisteApp.idleTip
             }
         }
     }
@@ -436,17 +447,54 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     static let screenGrantKey = "paisty.screenWasGranted"
+    static var idleTip: String { "paisty — " + DraftHotkey.label }
+    var hotKeyRef: EventHotKeyRef?
+    var hotKeyHandler: EventHandlerRef?
     var reenable: ReenableStep?
 
     func setupStep() -> SetupStep {
         let route = ProcessInfo.processInfo.environment["PAISTE_ROUTE"] ?? (NSHomeDirectory() + "/.config/paiste/route.yaml")
+        let hasModel = SetupGate.routeHasModel(atPath: route)
+        let licensePresent = SetupBoard.licenseState() != .missing || PaistyEntitlement.read() != nil
+        // Fresh install: do not preflight Screen Recording here. That preflight is what makes macOS
+        // ask before the explanation screen.
+        if !hasModel && !licensePresent {
+            return .full
+        }
         let screen = CGPreflightScreenCaptureAccess()
         if screen { UserDefaults.standard.set(true, forKey: Self.screenGrantKey) }
-        return SetupGate.decide(routeHasModel: SetupGate.routeHasModel(atPath: route),
-                                licensePresent: SetupBoard.licenseState() != .missing || PaistyEntitlement.read() != nil,
+        return SetupGate.decide(routeHasModel: hasModel,
+                                licensePresent: licensePresent,
                                 axTrusted: AXIsProcessTrusted(),
                                 screenWasGranted: UserDefaults.standard.bool(forKey: Self.screenGrantKey),
                                 screenGranted: screen)
+    }
+
+    /// True until they leave the first-run screen. Drafting must not request Screen Recording yet.
+    func promptsWaitForExplanation() -> Bool {
+        let route = ProcessInfo.processInfo.environment["PAISTE_ROUTE"] ?? (NSHomeDirectory() + "/.config/paiste/route.yaml")
+        let configured = SetupGate.routeHasModel(atPath: route)
+            || SetupBoard.licenseState() != .missing
+            || PaistyEntitlement.read() != nil
+        return FirstRun.needsExplanation(configured: configured, passed: board?.choicePassed == true)
+    }
+
+    /// Same draft as a left click on the menu-bar mark. Control-Option-P. Does not ask for a permission.
+    func registerDraftHotkey() {
+        guard hotKeyRef == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let target = GetApplicationEventTarget()
+        InstallEventHandler(target, paisteHotKeyPressed, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        let hotKeyID = EventHotKeyID(signature: OSType(0x50414953), id: 1)
+        RegisterEventHotKey(DraftHotkey.keyCode, DraftHotkey.carbonModifiers, hotKeyID, target, 0, &hotKeyRef)
+    }
+
+    func draftFromHotkey() {
+        if Thread.isMainThread {
+            activateDraft(menuGesture: false)
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.activateDraft(menuGesture: false) }
+        }
     }
 
     func showSetupStep() {
@@ -518,11 +566,20 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     @objc func click() {
-        captureFrontTarget()
         let event = NSApp.currentEvent
         let gesture = event?.type == .rightMouseUp || event?.modifierFlags.contains(.option) == true
+        activateDraft(menuGesture: gesture)
+    }
+
+    /// Left click and Control-Option-P both land here. Right click and option-click still open the menu.
+    @objc func draftFromMenu() {
+        activateDraft(menuGesture: false)
+    }
+
+    func activateDraft(menuGesture: Bool) {
+        captureFrontTarget()
         let window = Self.windowKey(pid: frontPID)
-        switch ClickRouter.decide(menuGesture: gesture, busy: busy, last: windowDrafts[window], window: window, now: Date()) {
+        switch ClickRouter.decide(menuGesture: menuGesture, busy: busy, last: windowDrafts[window], window: window, now: Date()) {
         case .menu:
             showMenu()
             return
@@ -670,7 +727,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             if !self.busy {
                 self.item?.button?.image = self.mark
-                self.item?.button?.toolTip = "paisty"
+                self.item?.button?.toolTip = PaisteApp.idleTip
             }
         }
     }
@@ -678,6 +735,11 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     /// Draft for the front window. With `prior`, a redraft: paisty's earlier text on screen is its own,
     /// the user's edits to it are kept, and the new reply replaces it instead of landing under it.
     func startDraft(prior: LastDraft?, window: String, locks: [String: Any]? = nil) {
+        // The explanation is still up. Do not draft, and do not ask for Screen Recording or Accessibility.
+        if promptsWaitForExplanation() {
+            openSetup()
+            return
+        }
         if !AXIsProcessTrusted() && !askedPasteAccess {
             askedPasteAccess = true
             if setupStep() == .full { openSetup() } else { showReenable() }
@@ -705,7 +767,9 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             }
             var captureNote = ""
             if text.isEmpty && blocked != "license" && blocked != "model" && !blocked.hasPrefix("starter-") {
-                if !CGPreflightScreenCaptureAccess() {
+                if self.promptsWaitForExplanation() {
+                    captureNote = "explain-first"
+                } else if !CGPreflightScreenCaptureAccess() {
                     captureNote = "need-screen-recording"
                 } else {
                     let seen = Self.screenText(pid: pid)
@@ -731,13 +795,16 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async {
                 self.stopSpin()
-                if captureNote == "need-screen-recording" {
+                if captureNote == "explain-first" {
+                    self.openSetup()
+                } else if captureNote == "need-screen-recording" {
                     CGRequestScreenCaptureAccess()
                     self.explainScreenRecording()
                 }
                 let hint = blocked == "license" ? self.blockedByLicense()
                     : blocked.hasPrefix("starter-") ? Self.starterHint(blocked)
                     : blocked == "model" ? "Can't reach your AI model. Right-click the p icon, pick Open setup…, and check its address."
+                    : captureNote == "explain-first" ? "Read the setup screen first. It explains each permission before macOS asks."
                     : (captureNote == "need-screen-recording" ? "Allow paisty in Screen Recording" : "Nothing to copy")
                 self.fail(hint)
                 self.log.error("empty \(captureNote, privacy: .public)")
@@ -927,7 +994,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             guard !self.busy else { return }
             self.pulse.send(.settle)
             self.item?.button?.image = self.mark
-            self.item?.button?.toolTip = "paisty"
+            self.item?.button?.toolTip = PaisteApp.idleTip
         }
     }
 
@@ -961,7 +1028,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         screenExplained = true
         let alert = NSAlert()
         alert.messageText = "paisty needs Screen Recording"
-        alert.informativeText = "Some apps (Outlook, Slack, Zoom, web pages) don't share their text with accessibility. paisty reads the window you clicked, on this Mac, to see the message you're replying to. Nothing is recorded or sent.\n\nTurn paisty on in Privacy & Security > Screen Recording, then click again. If it already shows on, switch it off and back on."
+        alert.informativeText = "Some apps (Outlook, Slack, Zoom, web pages) don't share their text with Accessibility. If Accessibility cannot read the window, paisty may take a screenshot of the window you clicked and read the text on this Mac. The text used for the draft goes to the model you chose. If you use paisty's starter AI, that text goes to paisty's server and is not stored. paisty does not keep a screen recording.\n\nTurn paisty on in Privacy & Security > Screen Recording, then click again. If it already shows on, switch it off and back on."
         alert.addButton(withTitle: "Open Screen Recording")
         alert.addButton(withTitle: "Not now")
         NSApp.activate(ignoringOtherApps: true)
@@ -1057,9 +1124,15 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     func buildMenu(_ drafts: [Draft], pid: pid_t, field: AXUIElement?, selection: String = "", selectionField: AXUIElement? = nil, selectionViaCopy: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        let draftNow = NSMenuItem(title: "Draft", action: #selector(draftFromMenu), keyEquivalent: "p")
+        draftNow.keyEquivalentModifierMask = [.control, .option]
+        draftNow.target = self
+        draftNow.toolTip = "Same as clicking the p icon. " + DraftHotkey.label
+        menu.addItem(draftNow)
+        menu.addItem(.separator())
         menu.addItem(header("Recent drafts"))
         if drafts.isEmpty {
-            menu.addItem(header("No drafts yet — left-click the p icon to draft"))
+            menu.addItem(header("No drafts yet — left-click the p icon, or press Control-Option-P, to draft"))
         }
         for draft in drafts.prefix(8) {
             let ref = DraftRef(draft, pid: pid, field: field)
@@ -1128,6 +1201,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         menu.addItem(modelItem)
         fillModels(models)
         let scan = NSMenuItem(title: "Scan this Mac again", action: #selector(scanAgain), keyEquivalent: "")
+        scan.toolTip = "Looks for apps and models. Finding an Obsidian vault in Documents asks macOS for Documents access."
         scan.target = self
         menu.addItem(scan)
         let glow = NSMenuItem(title: "Glow when a reply may be needed", action: #selector(toggleGlow(_:)), keyEquivalent: "")

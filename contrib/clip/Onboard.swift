@@ -72,6 +72,9 @@ final class SetupBoard: NSObject, NSWindowDelegate {
     var pendingAuto = false
     var licenseOnly = false
     var licenseInput = ""
+    /// First launch: nothing is scanned and no permission prompt is triggered until they leave this screen.
+    var choicePassed = false
+    var chosenSources: Set<String> = FirstRun.defaultOn
 
     static let pricingURL = URL(string: "https://www.paisty.com/pricing")!
     /// The trial starts on the website with just an email (on paisty.com since 2026-11-26). There is no trial key.
@@ -237,6 +240,10 @@ final class SetupBoard: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        // A new install stays on the explanation until they choose. Opening the window does not scan.
+        if !licenseOnly && FirstRun.needsExplanation(configured: alreadyConfigured(), passed: choicePassed) {
+            page = -1
+        }
         render()
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -247,10 +254,21 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             guard let self, self.window.isVisible else { return }
             self.window.level = .normal
         }
-        if !loaded {
+        // License entry does not scan. A fresh install does not scan until they leave the explanation.
+        if !loaded && page >= 0 && !licenseOnly {
             loaded = true
             load()
         }
+    }
+
+    /// A saved model or a license means this Mac was already set up. Do not show the first-run screen
+    /// and do not rewrite that setup from here.
+    func alreadyConfigured() -> Bool {
+        let route = ProcessInfo.processInfo.environment["PAISTE_ROUTE"] ?? (NSHomeDirectory() + "/.config/paiste/route.yaml")
+        if SetupGate.routeHasModel(atPath: route) { return true }
+        if Self.licenseState() != .missing { return true }
+        if PaistyEntitlement.read() != nil { return true }
+        return false
     }
 
     func showLicense() {
@@ -262,9 +280,17 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         show()
     }
 
-    func load() {
+    /// `sources` nil is the full look used for someone already set up. A list is what they checked.
+    /// `skipDocuments` keeps --show from stating ~/Documents when Notes was not checked.
+    func load(sources: String? = nil, skipDocuments: Bool = false) {
+        if !FirstRun.mayScan(configured: alreadyConfigured(), passed: choicePassed) {
+            scanning = false
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            let text = SetupBoard.run(["onboard", "--show"]).out
+            var showArgs = ["onboard", "--show"]
+            if skipDocuments { showArgs.append("--skip-documents") }
+            let text = SetupBoard.run(showArgs).out
             DispatchQueue.main.async {
                 if let data = text.data(using: .utf8),
                    let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -272,7 +298,9 @@ final class SetupBoard: NSObject, NSWindowDelegate {
                     self.render()
                 }
             }
-            let scanText = SetupBoard.run(["onboard", "--scan"]).out
+            var scanArgs = ["onboard", "--scan"]
+            if let sources { scanArgs += ["--sources", sources] }
+            let scanText = SetupBoard.run(scanArgs).out
             DispatchQueue.main.async {
                 if let data = scanText.data(using: .utf8),
                    let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -322,13 +350,17 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         }
         if locals.isEmpty { locals = [LocalHop()] }
         if apis.isEmpty { apis = [ApiHop()] }
-        mailFront = (doc["mail"] as? String) != "off"
-        chatFront = (doc["chat"] as? String) != "off"
-        notesOn = (doc["notes"] as? String) == "folder"
-        notesPath = doc["notes_path"] as? String ?? ""
-        calendarOn = (doc["calendar"] as? String) == "folder"
-        calendarPath = doc["calendar_path"] as? String ?? ""
-        obsidian = doc["obsidian"] as? String ?? ""
+        if !choicePassed {
+            mailFront = (doc["mail"] as? String) != "off"
+            chatFront = (doc["chat"] as? String) != "off"
+            notesOn = (doc["notes"] as? String) == "folder"
+            notesPath = doc["notes_path"] as? String ?? ""
+            calendarOn = (doc["calendar"] as? String) == "folder"
+            calendarPath = doc["calendar_path"] as? String ?? ""
+            obsidian = doc["obsidian"] as? String ?? ""
+        } else if chosenSources.contains("notes"), notesPath.isEmpty {
+            obsidian = doc["obsidian"] as? String ?? obsidian
+        }
         linkSaved = !pickedApp.isEmpty
             || apis.contains { !$0.url.isEmpty }
             || locals.contains { !$0.url.isEmpty || !$0.host.isEmpty }
@@ -534,10 +566,14 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         toggles = [:]
         linkControl = nil
         extra.subviews.forEach { $0.removeFromSuperview() }
-        backButton.isHidden = page == 0 || licenseOnly
-        nextButton.isHidden = licenseOnly
+        backButton.isHidden = page <= 0 || licenseOnly
+        nextButton.isHidden = licenseOnly || page < 0
         nextButton.title = page == 3 ? "Save setup" : (page == 0 ? "Customize" : "Next")
         switch page {
+        case -1:
+            titleField.stringValue = "Before paisty looks at this Mac"
+            body.stringValue = "paisty drafts a reply in the window you are already using. It does not send mail or messages. Press " + DraftHotkey.label + ", or click the p icon. Both do the same thing. macOS asks for a permission only after this screen, and only when that permission is actually needed. Nothing is scanned until you choose."
+            explainPage()
         case 0:
             titleField.stringValue = "The icon is in the menu bar."
             let next = autoDone && autoNeeds.isEmpty
@@ -600,11 +636,16 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         refreshTrust()
     }
 
-    /// Where the menu-bar icon is, and how to get this window back. No global hotkey is registered.
-    static let menuGuide = "The paisty icon is the p icon in the menu bar, at the top right. Click it in a reply box to draft. If the icon is hidden, open paisty from Spotlight or Applications and this window comes back. There is no keyboard shortcut. Press Turn on Accessibility to paste into the reply. Until then a click copies the draft. To try it first with copy and paste, before turning anything on: copy a message, right-click the p icon and pick Draft from copied text. The reply lands on the clipboard."
+    /// Where the menu-bar icon is, and the same draft shortcut. Control-Option-P is registered at launch.
+    static let menuGuide = "The paisty icon is the p icon in the menu bar, at the top right. Click it in a reply box to draft, or press " + DraftHotkey.label + ". If the icon is hidden, open paisty from Spotlight or Applications and this window comes back. Press Turn on Accessibility to paste into the reply. Until then a click copies the draft. To try it first with copy and paste, before turning anything on: copy a message, right-click the p icon and pick Draft from copied text. The reply lands on the clipboard."
     static let lookupNote = "Look things up before drafting is in the menu. It stays off until you turn it on, and it only reads."
 
     func refreshTrust() {
+        // The explanation lists Accessibility. The system prompt waits until they leave this page.
+        if page < 0 {
+            accessButton.isHidden = true
+            return
+        }
         let trusted = AXIsProcessTrusted()
         accessButton.isHidden = trusted
         if !trusted {
@@ -888,12 +929,29 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         chatApps = doc["chat_apps"] as? [String] ?? []
         littlebirdOn = (doc["littlebird"] as? Bool) ?? chatApps.contains("Littlebird")
         foundVaults = doc["vaults"] as? [String] ?? []
-        if !mailApps.isEmpty { mailFront = true }
-        if !chatApps.isEmpty { chatFront = true }
-        if notesPath.isEmpty, let vault = foundVaults.first, !vault.isEmpty {
-            notesOn = true
-            notesPath = vault
-            obsidian = vault
+        if choicePassed {
+            // Their checkboxes win. A scan must not turn on a source they left off, or point notes at Documents.
+            mailFront = chosenSources.contains("mail")
+            chatFront = chosenSources.contains("chat")
+            calendarOn = chosenSources.contains("calendar")
+            if chosenSources.contains("notes") {
+                notesOn = true
+                if notesPath.isEmpty, let vault = foundVaults.first, !vault.isEmpty {
+                    notesPath = vault
+                    obsidian = vault
+                }
+            } else {
+                notesOn = false
+                if notesPath.isEmpty { obsidian = "" }
+            }
+        } else {
+            if !mailApps.isEmpty { mailFront = true }
+            if !chatApps.isEmpty { chatFront = true }
+            if notesPath.isEmpty, let vault = foundVaults.first, !vault.isEmpty {
+                notesOn = true
+                notesPath = vault
+                obsidian = vault
+            }
         }
         var rows: [[String: String]] = []
         if let found = doc["models"] as? [[String: Any]] {
@@ -914,7 +972,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         let suggest = doc["suggest"] as? [String: Any] ?? [:]
         suggestAI = suggest["ai"] as? [String: Any] ?? [:]
         suggestNotes = suggest["notes"] as? [String: Any] ?? [:]
-        if !linkSaved {
+        if !linkSaved && !choicePassed {
             let signedIn = scanApps.contains { ($0["status"] as? String) == "signed-in" && (($0["drives"] as? Bool) ?? true) }
             link = signedIn ? "app" : "api"
             showCustom = !signedIn
@@ -974,7 +1032,7 @@ final class SetupBoard: NSObject, NSWindowDelegate {
                     if wrote == "using" {
                         self.pickedApp = "starter"
                         self.showCustom = false
-                        self.statusField.stringValue = "A click will use paisty's starter AI, on paisty's server. Click the p icon in any reply box."
+                        self.statusField.stringValue = "A click will use paisty's starter AI, on paisty's server. Click the p icon, or press " + DraftHotkey.label + "."
                         self.render()
                     } else {
                         self.statusField.stringValue = "The starter AI was not turned on. Try again, or connect your own AI."
@@ -1128,12 +1186,112 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         render()
     }
 
+    func explainPage() {
+        var y = CGFloat(0)
+        let look = NSButton(title: "Look for what I checked", target: self, action: #selector(lookChosen))
+        look.frame = NSRect(x: 0, y: y, width: 280, height: 36)
+        look.bezelStyle = .rounded
+        look.keyEquivalent = "\r"
+        extra.addSubview(look)
+        let hand = NSButton(title: "Set up by hand", target: self, action: #selector(handChosen))
+        hand.frame = NSRect(x: 0, y: y + 44, width: 280, height: 32)
+        hand.bezelStyle = .rounded
+        extra.addSubview(hand)
+        y += 88
+        y = caption("What macOS may ask, and why:", y)
+        for item in FirstRun.permissions {
+            y = caption(item.name + ". " + item.why, y)
+        }
+        y = caption("Choose what to set up. Leave Notes off and paisty does not read Documents.", y)
+        for source in FirstRun.sources {
+            y = sourceToggle(source, y)
+        }
+        extraHeight = y + 8
+    }
+
+    func sourceToggle(_ source: SetupSource, _ y: CGFloat) -> CGFloat {
+        let box = NSButton(checkboxWithTitle: source.title, target: self, action: #selector(sourceFlipped(_:)))
+        box.identifier = NSUserInterfaceItemIdentifier(source.id)
+        box.state = chosenSources.contains(source.id) ? .on : .off
+        box.frame = NSRect(x: 0, y: y, width: 460, height: 22)
+        extra.addSubview(box)
+        toggles["source-" + source.id] = box
+        return caption(source.detail, y + 24)
+    }
+
+    @objc func sourceFlipped(_ sender: NSButton) {
+        let id = sender.identifier?.rawValue ?? ""
+        guard FirstRun.sources.contains(where: { $0.id == id }) else { return }
+        if sender.state == .on { chosenSources.insert(id) } else { chosenSources.remove(id) }
+    }
+
+    func readSourceToggles() {
+        for source in FirstRun.sources {
+            guard let box = toggles["source-" + source.id] else { continue }
+            if box.state == .on { chosenSources.insert(source.id) } else { chosenSources.remove(source.id) }
+        }
+    }
+
+    func applyChosenSurfaces() {
+        mailFront = chosenSources.contains("mail")
+        chatFront = chosenSources.contains("chat")
+        calendarOn = chosenSources.contains("calendar")
+        notesOn = chosenSources.contains("notes")
+        if !notesOn && notesPath.isEmpty { obsidian = "" }
+    }
+
+    /// Leave the explanation. Scan only when they asked, and only for what they checked.
+    func passChoice(scan: Bool) {
+        readSourceToggles()
+        choicePassed = true
+        applyChosenSurfaces()
+        let list = FirstRun.sourceList(chosenSources)
+        if scan && !list.isEmpty {
+            page = 0
+            scanning = true
+            scanned = false
+            loaded = true
+            statusField.stringValue = "Looking only at what you checked."
+            render()
+            load(sources: list, skipDocuments: !FirstRun.readsDocuments(chosenSources))
+            return
+        }
+        page = scan ? 0 : 1
+        scanning = false
+        scanned = true
+        loaded = true
+        statusField.stringValue = list.isEmpty
+            ? "Nothing was checked, so paisty did not scan this Mac. The setup pages are still here."
+            : "paisty did not scan this Mac. The setup pages are still here."
+        render()
+    }
+
+    @objc func lookChosen() { passChoice(scan: true) }
+
+    @objc func handChosen() { passChoice(scan: false) }
+
     @objc func lookAgain(_ sender: NSButton) {
+        lookAgain(sender, full: false)
+    }
+
+    func lookAgain(_ sender: NSButton, full: Bool) {
+        if !FirstRun.mayScan(configured: alreadyConfigured(), passed: choicePassed) {
+            page = -1
+            statusField.stringValue = "Choose what to look for first. paisty has not scanned this Mac."
+            render()
+            return
+        }
         scanning = true
         statusField.stringValue = "Looking on this Mac and on your ssh computers."
         render()
+        let fullLook = full || !choicePassed || alreadyConfigured()
+        var scanArgs = ["onboard", "--scan"]
+        if !fullLook {
+            let list = FirstRun.sourceList(chosenSources.union(["ai"]))
+            if !list.isEmpty { scanArgs += ["--sources", list] }
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            let scanText = SetupBoard.run(["onboard", "--scan"]).out
+            let scanText = SetupBoard.run(scanArgs).out
             DispatchQueue.main.async {
                 if let data = scanText.data(using: .utf8),
                    let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -1303,6 +1461,12 @@ final class SetupBoard: NSObject, NSWindowDelegate {
     /// One click: apply what the scan found. The key, when one is used, goes to a 0600 file and is never shown.
     @objc func runAuto() {
         if autoRunning { return }
+        if !FirstRun.mayScan(configured: alreadyConfigured(), passed: choicePassed) {
+            page = -1
+            statusField.stringValue = "Choose what to look for first. paisty has not scanned this Mac."
+            render()
+            return
+        }
         page = 0
         autoDone = false
         if scanning && !scanned {
@@ -1315,11 +1479,17 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         statusField.stringValue = "Setting up on this Mac. paisty doesn't keep your mail. Your AI writes the draft; only the starter AI runs on paisty's server."
         render()
         let route = ProcessInfo.processInfo.environment["PAISTE_ROUTE"] ?? ""
+        let limited = choicePassed && !alreadyConfigured()
+        let sourceArg = limited ? FirstRun.sourceList(chosenSources) : nil
+        let skipDocs = limited && !FirstRun.readsDocuments(chosenSources)
         DispatchQueue.global(qos: .userInitiated).async {
             var args = ["onboard", "--auto"]
+            if let sourceArg { args += ["--sources", sourceArg] }
             if !route.isEmpty { args += ["--route-out", route] }
             let done = SetupBoard.run(args)
-            let shown = SetupBoard.run(["onboard", "--show"]).out
+            var showArgs = ["onboard", "--show"]
+            if skipDocs { showArgs.append("--skip-documents") }
+            let shown = SetupBoard.run(showArgs).out
             DispatchQueue.main.async {
                 self.autoRunning = false
                 guard done.code == 0,
@@ -1363,12 +1533,18 @@ final class SetupBoard: NSObject, NSWindowDelegate {
         return parts.joined(separator: " ")
     }
 
-    /// Menu: open setup and look again.
+    /// Menu: open setup and look again. A full look, including Documents, only after the explanation.
     func rescan() {
+        if !FirstRun.mayScan(configured: alreadyConfigured(), passed: choicePassed) {
+            page = -1
+            statusField.stringValue = "Choose what to look for first. paisty has not scanned this Mac."
+            render()
+            return
+        }
         page = 0
         autoDone = false
         if scanning && !scanned { render(); return }
-        lookAgain(nextButton)
+        lookAgain(nextButton, full: true)
     }
 
     func feedPage() {
