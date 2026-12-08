@@ -932,12 +932,14 @@ class DirectoryLookup:
     def _pick_org(self, deadline: float) -> None:
         """No org configured: use the local default org, else the one connected prod org. When this
         machine has no sf or no orgs, try the ssh host of a configured ssh model (the ssh host)."""
-        if self.org or self._org_checked:
+        if self._org_checked:
             return
         self._org_checked = True
+        # An explicit lookup_org still needs a machine that can run sf; a machine whose sf is a
+        # broken wrapper (no node) falls through to the ssh host like one with no sf at all.
         for hop in ([self.ssh] if self.ssh else ["", self._model_host()]):
             self.ssh = hop
-            if hop == "" and not self.crm._which():
+            if hop == "" and not self._local_sf_runs():
                 continue
             try:
                 doc = self._exec(["org", "display", "--json"], deadline)
@@ -959,10 +961,21 @@ class DirectoryLookup:
                     alias = str(org.get("alias") or "")
                     if alias.endswith("-prod") and not alias.endswith("-prod-svc"):
                         prod.add(alias)
+            if self.org:
+                return  # configured org, on a machine (or ssh host) that answered
             if len(prod) == 1:
                 self.org = next(iter(prod))
                 return
         self.ssh = ""
+
+    def _local_sf_runs(self) -> bool:
+        if not self.crm._which():
+            return False
+        try:
+            done = self.crm._run(["sf", "--version"], 10.0)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return done.returncode == 0
 
     # -- lookups -------------------------------------------------------------------
     def facts(self, text: str, deadline: float) -> str:

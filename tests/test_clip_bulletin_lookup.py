@@ -247,3 +247,20 @@ def test_no_local_org_falls_back_to_the_ssh_model_host(tmp_path, monkeypatch):
     argv = DirectoryLookup({"paiste": {"lookup_org": "vrm-prod", "lookup_ssh": "brain"}})._argv(
         ["data", "query", "--query", "SELECT Id FROM Contact", "--json"])
     assert argv[0] == "ssh" and "brain" in argv and "sf data query" in argv[-1] and "-o vrm-prod" in argv[-1]
+
+
+def test_configured_org_uses_ssh_host_when_local_sf_is_broken(monkeypatch):
+    """lookup_org set, local sf is a wrapper that cannot run: route through the ssh model host."""
+    cfg = {"paiste": {"lookup_org": "vrm-prod", "models": {"brain": {"via": "ssh", "ssh_host": "brain"}}}}
+    d = DirectoryLookup(cfg)
+    monkeypatch.setattr(d, "_local_sf_runs", lambda: False)
+    calls = []
+
+    def fake_exec(rest, deadline):
+        calls.append((list(rest), d.ssh))
+        return {"result": {}}
+
+    monkeypatch.setattr(d, "_exec", fake_exec)
+    d._pick_org(time.monotonic() + 5)
+    assert d.org == "vrm-prod" and d.ssh == "brain"
+    assert calls and all(h == "brain" for _, h in calls)
