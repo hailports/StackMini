@@ -1028,7 +1028,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         screenExplained = true
         let alert = NSAlert()
         alert.messageText = "paisty needs Screen Recording"
-        alert.informativeText = "Some apps (Outlook, Slack, Zoom, web pages) don't share their text with accessibility. paisty reads the window you clicked, on this Mac, to see the message you're replying to. Nothing is recorded or sent.\n\nTurn paisty on in Privacy & Security > Screen Recording, then click again. If it already shows on, switch it off and back on."
+        alert.informativeText = "Some apps (Outlook, Slack, Zoom, web pages) don't share their text with Accessibility. If Accessibility cannot read the window, paisty may take a screenshot of the window you clicked and read the text on this Mac. The text used for the draft goes to the model you chose. If you use paisty's starter AI, that text goes to paisty's server and is not stored. paisty does not keep a screen recording.\n\nTurn paisty on in Privacy & Security > Screen Recording, then click again. If it already shows on, switch it off and back on."
         alert.addButton(withTitle: "Open Screen Recording")
         alert.addButton(withTitle: "Not now")
         NSApp.activate(ignoringOtherApps: true)

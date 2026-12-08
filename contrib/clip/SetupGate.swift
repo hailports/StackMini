@@ -76,7 +76,7 @@ enum FirstRun {
         ),
         ExplainedPermission(
             name: "Screen Recording",
-            why: "Outlook, Slack, Zoom, and web pages often do not share their text. paisty then reads the window you clicked, on this Mac, to see the message you are replying to. Nothing is recorded or sent."
+            why: "Outlook, Slack, Zoom, and web pages often do not share their text. If Accessibility cannot read the window, paisty may take a screenshot of the window you clicked and read the text on this Mac. The text used for the draft goes to the model you chose. If you use paisty's starter AI, that text goes to paisty's server and is not stored. paisty does not keep a screen recording."
         ),
         ExplainedPermission(
             name: "Accessibility",
@@ -94,7 +94,7 @@ enum FirstRun {
         SetupSource(
             id: "chat",
             title: "Chat",
-            detail: "Look for Slack, Teams, Zoom, or Messages. A draft reads the open chat. Nothing is sent.",
+            detail: "Look for Slack, Teams, Zoom, or Messages. A draft reads the open chat. paisty does not send the chat.",
             onByDefault: true
         ),
         SetupSource(

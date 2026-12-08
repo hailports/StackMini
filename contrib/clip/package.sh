@@ -53,7 +53,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>paisty</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.hailports.paiste.activate</string><key>CFBundleURLSchemes</key><array><string>paisty</string></array></dict></array>
-  <key>NSScreenCaptureUsageDescription</key><string>paisty reads the window you clicked when that app does not share its text. Nothing is recorded or sent.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>paisty may take a screenshot of the window you clicked when that app does not share its text, and reads it on this Mac. The text used for the draft goes to the model you chose, or to paisty's starter AI.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>paisty looks in Documents for an Obsidian vault only if you choose Notes. It does not read your other documents.</string>
 </dict>
 </plist>
