@@ -53,7 +53,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIconFile</key><string>paisty</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.hailports.paiste.activate</string><key>CFBundleURLSchemes</key><array><string>paisty</string></array></dict></array>
-  <key>NSScreenCaptureUsageDescription</key><string>paisty reads the front window when the app does not expose its text.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>paisty reads the window you clicked when that app does not share its text. Nothing is recorded or sent.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>paisty looks in Documents for an Obsidian vault only if you choose Notes. It does not read your other documents.</string>
 </dict>
 </plist>
 PLIST
@@ -64,7 +65,7 @@ FEEDTOKEN="${PAISTY_FEED_TOKEN:-}"
 PUBKEY="${PAISTY_ED_PUBLIC_KEY:-$(cat "$HERE/update-public-key.txt" 2>/dev/null || true)}"
 PLIST_PATH="$APP/Contents/Info.plist"
 sed -e "s|__VERSION__|$VERSION|" -e "s|__BUILD__|$BUILD|" -e "s|__FEED__|$FEED|" -e "s|__PUBKEY__|$PUBKEY|" -e "s|__FEEDTOKEN__|$FEEDTOKEN|" "$PLIST_PATH" > "$PLIST_PATH.tmp" && mv "$PLIST_PATH.tmp" "$PLIST_PATH"
-swiftc -O -framework Cocoa -framework ApplicationServices -framework ScreenCaptureKit -framework Vision -framework CryptoKit -framework IOKit -o "$APP/Contents/MacOS/paisty" "$HERE/PaisteMenu.swift" "$HERE/PastePath.swift" "$HERE/ReplyHint.swift" "$HERE/Onboard.swift" "$HERE/Updater.swift" "$HERE/Pulse.swift" "$HERE/License.swift" "$HERE/SetupGate.swift"
+swiftc -O -framework Cocoa -framework ApplicationServices -framework Carbon -framework ScreenCaptureKit -framework Vision -framework CryptoKit -framework IOKit -o "$APP/Contents/MacOS/paisty" "$HERE/PaisteMenu.swift" "$HERE/PastePath.swift" "$HERE/ReplyHint.swift" "$HERE/Onboard.swift" "$HERE/Updater.swift" "$HERE/Pulse.swift" "$HERE/License.swift" "$HERE/SetupGate.swift"
 sh "$HERE/icon.sh" "$APP"
 cp "$ROOT/hailports/__init__.py" "$ROOT/hailports/llm.py" "$ROOT/hailports/chat_badge.py" "$ROOT/hailports/config.py" "$ROOT/hailports/promptui.py" "$APP/Contents/Resources/py/hailports/"
 cp "$ROOT/hailports/clip/"*.py "$APP/Contents/Resources/py/hailports/clip/"

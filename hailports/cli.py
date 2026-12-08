@@ -798,6 +798,8 @@ def build_parser() -> argparse.ArgumentParser:
     paiste_p.add_argument("--use", default="", help="Use the signed-in Claude, Codex, or Cursor app for a click.")
     paiste_p.add_argument("--scan", action="store_true", help="What this Mac already has. Names only, no keys.")
     paiste_p.add_argument("--auto", action="store_true", help="Apply the scan suggestion in one step. Nothing is sent.")
+    paiste_p.add_argument("--sources", default=None, help="Comma-separated first-run sources. Omit for a full look. Empty skips the scan.")
+    paiste_p.add_argument("--skip-documents", action="store_true", help="Do not stat ~/Documents while showing setup.")
     acct_p = sub.add_parser("accounts", help="Edge sessions. The selected model configures read and draft. Nothing is sent.")
     acct_p.add_argument("action", choices=["plan", "open", "adapt", "tick"])
     acct_p.add_argument("--page", default="", help="JSON object of account label to visible page text.")

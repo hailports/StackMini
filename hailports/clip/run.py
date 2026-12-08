@@ -706,13 +706,26 @@ def _save_route(dest: Path, route: dict, pick: str = "", edits: bool = False) ->
     return True
 
 
+def _source_limit(args):
+    """None: full setup. A list: only what the first-run screen checked. Empty: change nothing."""
+    from hailports.clip.board import parse_sources
+    if not hasattr(args, "sources"):
+        return None
+    return parse_sources(getattr(args, "sources", None))
+
+
 def _onboard_auto(args, cfg, scan: dict | None = None) -> int:
     """One click. Apply what the scan found. Keys go to 0600 files and are never printed."""
     from hailports.config import load_file
     from hailports.clip.board import BoardError, auto_setup, live_llm, notes_setup_body, scan_setup, tie_notes
     from hailports.clip.gate import read_entitlement, read_token
+    sources = _source_limit(args)
+    if sources is not None and not sources:
+        # They continued with nothing checked. Do not scan, do not read Documents, do not rewrite the route.
+        print(json.dumps({"ai": "", "notes": "", "mail": [], "chat": [], "needs": ["pick an AI or a source"]}))
+        return 0
     dest = _route_dest(args)
-    found = scan if scan is not None else scan_setup()
+    found = scan if scan is not None else scan_setup(sources=sources)
     license_url = str((cfg.get("paiste") or {}).get("license_url") or "https://www.paisty.com/api/license")
     setup_url = license_url.rsplit("/", 1)[0] + "/setup"
 
@@ -727,6 +740,7 @@ def _onboard_auto(args, cfg, scan: dict | None = None) -> int:
             dest.parent,
             Path.home() / "Documents" / "paisty-notes",
             setup_text=setup_text,
+            sources=sources,
         )
         route = dict(cfg)
         route["paiste"] = updated
@@ -804,10 +818,11 @@ def cmd_onboard(args, cfg) -> int:
         return _onboard_auto(args, cfg)
     if getattr(args, "scan", False):
         from hailports.clip.board import scan_setup
-        print(json.dumps(scan_setup()))
+        print(json.dumps(scan_setup(sources=_source_limit(args))))
         return 0
     if getattr(args, "show", False):
-        print(json.dumps(show_board(cfg.get("paiste") or {}, discover())))
+        # --skip-documents: first launch that did not choose Notes must not stat ~/Documents.
+        print(json.dumps(show_board(cfg.get("paiste") or {}, discover(documents=not getattr(args, "skip_documents", False)))))
         return 0
     path = Path(getattr(args, "answers", "") or "")
     answers = None

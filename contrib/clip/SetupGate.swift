@@ -43,3 +43,100 @@ enum SetupGate {
         return routeHasModel(text)
     }
 }
+
+/// Global draft shortcut. Control-Option-P, not Command: Command-letter is Spotlight, screenshots,
+/// and the shortcuts almost every Mac app already uses. The menu-bar click stays.
+enum DraftHotkey {
+    static let label = "Control-Option-P"
+    static let keyCode: UInt32 = 0x23 // kVK_ANSI_P
+    static let carbonModifiers: UInt32 = 0x1000 | 0x0800 // controlKey | optionKey
+    static let usesCommand = false
+    static let usesShift = false
+}
+
+struct ExplainedPermission: Equatable {
+    var name: String
+    var why: String
+}
+
+struct SetupSource: Equatable {
+    var id: String
+    var title: String
+    var detail: String
+    var onByDefault: Bool
+}
+
+/// First launch, before any permission prompt or system scan. Copy lives here so tests can
+/// check it without AppKit. The window in Onboard.swift renders these strings.
+enum FirstRun {
+    static let permissions: [ExplainedPermission] = [
+        ExplainedPermission(
+            name: "Documents",
+            why: "Only if you check Notes. Setup then looks in Documents for an Obsidian vault. It does not read your other documents, and it does not upload them."
+        ),
+        ExplainedPermission(
+            name: "Screen Recording",
+            why: "Outlook, Slack, Zoom, and web pages often do not share their text. paisty then reads the window you clicked, on this Mac, to see the message you are replying to. Nothing is recorded or sent."
+        ),
+        ExplainedPermission(
+            name: "Accessibility",
+            why: "So a click or Control-Option-P can paste the draft into the reply box. Until you turn it on, the draft is copied and you paste it yourself. You can try that before turning Accessibility on."
+        ),
+    ]
+
+    static let sources: [SetupSource] = [
+        SetupSource(
+            id: "mail",
+            title: "Mail",
+            detail: "Look for Mail, Outlook, or Spark. A draft reads the message already open in the window. paisty does not sign in and does not keep your mail.",
+            onByDefault: true
+        ),
+        SetupSource(
+            id: "chat",
+            title: "Chat",
+            detail: "Look for Slack, Teams, Zoom, or Messages. A draft reads the open chat. Nothing is sent.",
+            onByDefault: true
+        ),
+        SetupSource(
+            id: "notes",
+            title: "Notes and Obsidian",
+            detail: "Look for an Obsidian vault, including one in Documents. This is the choice that asks macOS for Documents access. Leave it off and Documents is not read.",
+            onByDefault: false
+        ),
+        SetupSource(
+            id: "calendar",
+            title: "Calendar folder",
+            detail: "A calendar folder you pick later. paisty does not sign into Calendar and does not send invites.",
+            onByDefault: false
+        ),
+        SetupSource(
+            id: "ai",
+            title: "AI already on this Mac",
+            detail: "Look for Claude, Codex, Cursor, Grok, a local model server, or a saved API key. This does not read your mail.",
+            onByDefault: true
+        ),
+    ]
+
+    static var defaultOn: Set<String> {
+        Set(sources.filter { $0.onByDefault }.map { $0.id })
+    }
+
+    /// A person who already has a model or a license never sees this screen again.
+    static func needsExplanation(configured: Bool, passed: Bool) -> Bool {
+        !configured && !passed
+    }
+
+    /// Existing setups can scan as they do today. A new install scans only after this screen.
+    static func mayScan(configured: Bool, passed: Bool) -> Bool {
+        configured || passed
+    }
+
+    static func readsDocuments(_ chosen: Set<String>) -> Bool {
+        chosen.contains("notes")
+    }
+
+    /// Stable order, only the ids this screen offers. Empty when nothing is checked.
+    static func sourceList(_ chosen: Set<String>) -> String {
+        sources.map { $0.id }.filter { chosen.contains($0) }.joined(separator: ",")
+    }
+}

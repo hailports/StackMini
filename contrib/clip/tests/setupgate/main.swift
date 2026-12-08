@@ -40,6 +40,26 @@ expect(!SetupGate.routeHasModel("paiste:\n  enabled: true\n  order: []\n"), "no 
 expect(!SetupGate.routeHasModel(""), "empty file")
 expect(!SetupGate.routeHasModel(atPath: "/nonexistent/route.yaml"), "missing file")
 
+// First launch explains permissions and waits. An existing setup is left alone.
+expect(FirstRun.needsExplanation(configured: false, passed: false), "fresh install waits")
+expect(!FirstRun.needsExplanation(configured: false, passed: true), "they continued")
+expect(!FirstRun.needsExplanation(configured: true, passed: false), "already set up")
+expect(!FirstRun.mayScan(configured: false, passed: false), "no scan before the screen")
+expect(FirstRun.mayScan(configured: false, passed: true), "scan after they choose")
+expect(FirstRun.mayScan(configured: true, passed: false), "existing setup can still scan")
+expect(!FirstRun.readsDocuments(["mail", "chat", "ai"]), "notes off skips Documents")
+expect(FirstRun.readsDocuments(["notes"]), "notes reads Documents")
+expect(FirstRun.sourceList(["ai", "mail", "notes"]) == "mail,notes,ai", "stable source order")
+expect(FirstRun.sourceList([]) == "", "nothing checked")
+expect(FirstRun.defaultOn == Set(["mail", "chat", "ai"]), "notes and calendar start off")
+let names = FirstRun.permissions.map { $0.name }
+expect(names == ["Documents", "Screen Recording", "Accessibility"], "permission order")
+expect(FirstRun.permissions.allSatisfy { !$0.why.isEmpty }, "each permission says why")
+expect(DraftHotkey.label == "Control-Option-P", "shortcut label")
+expect(!DraftHotkey.usesCommand && !DraftHotkey.usesShift, "not a command shortcut")
+expect(DraftHotkey.keyCode == UInt32(0x23), "key is P")
+expect(FirstRun.sources.contains { $0.id == "notes" && !$0.onByDefault && $0.detail.contains("Documents") }, "notes explains Documents")
+
 if failures > 0 {
     print("\(failures) of \(count) failed")
     exit(1)

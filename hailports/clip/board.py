@@ -76,18 +76,33 @@ def _model_up(url: str) -> bool:
     return bool(model_ids(body))
 
 
-def discover(home: Path | None = None) -> dict:
-    """Look for an Obsidian vault, a local model, and a notes program. Nothing is sent."""
+def discover(home: Path | None = None, *, documents: bool = True) -> dict:
+    """Look for an Obsidian vault, a local model, and a notes program. Nothing is sent.
+
+    Documents is included only when notes were chosen. Walking ~/Documents is what makes
+    macOS ask for Documents access, so a first launch that skipped Notes never touches it.
+    """
     root = Path(home) if home is not None else Path.home()
     vault = ""
-    for base in (root, root / "Documents", root / "notes"):
+    bases = [root, root / "notes"]
+    if documents:
+        bases.insert(1, root / "Documents")
+    for base in bases:
         if not base.is_dir():
             continue
         found = []
         if (base / ".obsidian").is_dir():
             found.append(base)
         try:
-            children = [child for child in base.iterdir() if child.is_dir() and not child.name.startswith(".")]
+            children = []
+            for child in base.iterdir():
+                if child.name.startswith("."):
+                    continue
+                # Stat-ing ~/Documents is the Documents prompt. Skip it without touching it.
+                if not documents and child.name in {"Documents", "Desktop", "Downloads"}:
+                    continue
+                if child.is_dir():
+                    children.append(child)
         except OSError:
             children = []
         for child in children:
@@ -302,6 +317,28 @@ def scan_models(read_local=None, hosts=None, read_ssh=None) -> list[dict]:
     return rows[:12]
 
 
+SOURCE_NAMES = ("mail", "chat", "notes", "calendar", "ai")
+
+
+def parse_sources(raw: str | None) -> list[str] | None:
+    """None means every source, the scan setup has always done. A string limits it.
+
+    An empty string is an explicit choice of nothing: do not scan and do not read Documents.
+    """
+    if raw is None:
+        return None
+    picked: list[str] = []
+    for part in str(raw).split(","):
+        name = part.strip().lower()
+        if name in SOURCE_NAMES and name not in picked:
+            picked.append(name)
+    return picked
+
+
+def _wanted(sources: list[str] | None, name: str) -> bool:
+    return sources is None or name in sources
+
+
 def _vaults(root: Path) -> list[str]:
     found = []
     cfg = root / "Library" / "Application Support" / "obsidian" / "obsidian.json"
@@ -349,16 +386,18 @@ def _installed(pairs=_CONTEXT_APPS) -> list[str]:
     return found
 
 
-def machine_context(home: Path | None = None, present: list[str] | None = None) -> dict:
+def machine_context(home: Path | None = None, present: list[str] | None = None,
+                     sources: list[str] | None = None) -> dict:
     """Turn on mail, chat, Littlebird, and an Obsidian vault that are already on this Mac.
 
     A click reads the open window. Nothing is signed in and no note text is copied here.
+    `sources` limits that look. Notes is the only source that reads Documents.
     """
     root = Path(home) if home is not None else Path.home()
     installed = list(present) if present is not None else _installed()
-    vaults = _vaults(root)
-    mail = [name for name in ("Mail", "Outlook", "Spark") if name in installed]
-    chat = [name for name in ("Zoom", "Messages", "Slack", "Teams", "Littlebird") if name in installed]
+    vaults = _vaults(root) if _wanted(sources, "notes") else []
+    mail = [name for name in ("Mail", "Outlook", "Spark") if name in installed] if _wanted(sources, "mail") else []
+    chat = [name for name in ("Zoom", "Messages", "Slack", "Teams", "Littlebird") if name in installed] if _wanted(sources, "chat") else []
     return {
         "mail_apps": mail,
         "chat_apps": chat,
@@ -493,15 +532,26 @@ def _app_rows(status=None, find_bin=None) -> list[dict]:
 
 
 def scan_setup(home: Path | None = None, read_local=None, hosts=None, read_ssh=None,
-               status=None, find_bin=None, env=None, apple_notes=None) -> dict:
-    """What the setup window can offer. No mail text, no key, no model list dumped raw."""
+               status=None, find_bin=None, env=None, apple_notes=None,
+               sources: list[str] | None = None) -> dict:
+    """What the setup window can offer. No mail text, no key, no model list dumped raw.
+
+    `sources` None keeps the full look. A list skips anything the person did not check,
+    and skips Documents unless notes is in that list.
+    """
     root = Path(home) if home is not None else Path.home()
     picked_hosts = hosts if hosts is not None else _hosts_from_ssh(root)
-    found = machine_context(root)
-    apps = _app_rows(status, find_bin)
-    keys = env_keys(env) + saved_key_rows(root)
-    models = scan_models(read_local=read_local, hosts=picked_hosts, read_ssh=read_ssh)
-    has_notes = _apple_notes(apple_notes)
+    found = machine_context(root, sources=sources)
+    want_ai = _wanted(sources, "ai")
+    apps = _app_rows(status, find_bin) if want_ai else []
+    keys = (env_keys(env) + saved_key_rows(root)) if want_ai else []
+    models = scan_models(read_local=read_local, hosts=picked_hosts, read_ssh=read_ssh) if want_ai else []
+    has_notes = _apple_notes(apple_notes) if _wanted(sources, "notes") else False
+    suggest = suggest_setup(apps, keys, models, found["vaults"], has_notes)
+    if sources is not None and "notes" not in sources:
+        suggest["notes"] = {"kind": "off", "path": "", "reason": ""}
+    if sources is not None and "ai" not in sources:
+        suggest["ai"] = {"kind": "none", "name": "", "reason": ""}
     return {
         "mail_apps": found["mail_apps"],
         "chat_apps": found["chat_apps"],
@@ -515,7 +565,7 @@ def scan_setup(home: Path | None = None, read_local=None, hosts=None, read_ssh=N
         "apps": apps,
         "keys": [{"provider": row["provider"], "label": row["label"], "env": row.get("env") or ""} for row in keys],
         "models": models,
-        "suggest": suggest_setup(apps, keys, models, found["vaults"], has_notes),
+        "suggest": suggest,
     }
 
 
@@ -541,8 +591,12 @@ def _use_hop(current: dict, name: str, spec: dict) -> dict:
 
 
 def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
-               setup_text=None, env=None, binary: str = "") -> tuple[dict, dict]:
-    """Apply the scan suggestion. Returns the new settings and a short summary. Prints nothing secret."""
+               setup_text=None, env=None, binary: str = "", sources: list[str] | None = None) -> tuple[dict, dict]:
+    """Apply the scan suggestion. Returns the new settings and a short summary. Prints nothing secret.
+
+    `sources` None keeps today's one-click setup, including its engine order. A list leaves
+    out anything that was not checked, and does not create a notes folder in Documents.
+    """
     import os
     source = os.environ if env is None else env
     out = dict(current or {})
@@ -552,7 +606,11 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
     picked = ""
     local_model = ""
     local_host = ""
-    kind = ai.get("kind")
+    allow_ai = _wanted(sources, "ai")
+    allow_notes = _wanted(sources, "notes")
+    allow_mail = _wanted(sources, "mail")
+    allow_chat = _wanted(sources, "chat")
+    kind = ai.get("kind") if allow_ai else ""
     if kind == "app":
         suggested = str(ai.get("name") or "")
         signed = []
@@ -601,7 +659,7 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
             picked = "local"
             local_model = str(hop["spec"].get("model") or "")
             local_host = str(ai.get("host") or "")
-    if not picked:
+    if allow_ai and not picked:
         waiting = [row["name"] for row in scan.get("apps") or [] if row.get("drives") and row.get("status") == "login"]
         if waiting:
             needs.append("sign in to " + _APP_LABELS.get(waiting[0], waiting[0]))
@@ -611,26 +669,27 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
                 needs.append("enter your local model address (no running model was found on this Mac)")
             if "paste an API key" not in needs:
                 needs.append("paste an API key")
-    mail = list(scan.get("mail_apps") or [])
-    chat = list(scan.get("chat_apps") or [])
+    mail = list(scan.get("mail_apps") or []) if allow_mail else []
+    chat = list(scan.get("chat_apps") or []) if allow_chat else []
     for key, path_key, found_apps in (("mail", "email_dir", mail), ("chat", "chat_dir", chat)):
         if str(out.get(key) or "off").strip().lower() == "off":
             _one_surface(out, key, path_key, "front" if found_apps else "off", "")
-    notes = suggest.get("notes") or {}
     path = ""
-    if notes.get("kind") == "vault" and notes.get("path"):
-        _one_surface(out, "notes", "notes_dir", "folder", str(notes.get("path")))
-        path = str(out.get("notes_dir") or "")
-    if not path:
-        app = picked if picked in _APP_NAMES else ""
-        fresh = not (Path(notes_dir) / "Paisty.md").exists()
-        body = setup_text(bool(mail), app) if setup_text is not None and fresh else ""
-        made = make_notes(Path(notes_dir), mail=bool(mail), body=body or "")
-        out["notes"] = "folder"
-        out["notes_dir"] = made["path"]
-        path = made["path"]
-        if notes.get("kind") == "apple-notes":
-            needs.append("bring in Apple Notes (Customize, then Notes)")
+    if allow_notes:
+        notes = suggest.get("notes") or {}
+        if notes.get("kind") == "vault" and notes.get("path"):
+            _one_surface(out, "notes", "notes_dir", "folder", str(notes.get("path")))
+            path = str(out.get("notes_dir") or "")
+        if not path:
+            app = picked if picked in _APP_NAMES else ""
+            fresh = not (Path(notes_dir) / "Paisty.md").exists()
+            body = setup_text(bool(mail), app) if setup_text is not None and fresh else ""
+            made = make_notes(Path(notes_dir), mail=bool(mail), body=body or "")
+            out["notes"] = "folder"
+            out["notes_dir"] = made["path"]
+            path = made["path"]
+            if notes.get("kind") == "apple-notes":
+                needs.append("bring in Apple Notes (Customize, then Notes)")
     out.setdefault("obsidian_vault", "")
     summary = {"ai": picked, "notes": path, "mail": mail, "chat": chat, "needs": needs}
     if picked == "local":
