@@ -26,12 +26,16 @@ from pathlib import Path
 from hailports.clip import attach, datafacts, owndraft, rulenotes, shape
 from hailports.clip import thread as threadmod
 
+LOOKUP_HEAD = ("CRM LOOKUP (live, read-only, looked up for this draft. These are verified facts: "
+               "report what was found. Do not say you cannot confirm something this block answers, and do not "
+               "offer to check it.)")
+
 QUALITY_RULES = """How to write this reply:
 1. When there is a SELECTED TEXT block, that is the message you answer. Otherwise answer the NEWEST message from someone else. Asks from earlier in the thread that a later message already handled are background. Do not answer them again or repeat old requests.
 2. Lead with the direct answer to their question (yes / no / the number), then the reason in one line.
 3. Use the DATA FACTS, ATTACHMENTS and NOTES blocks for the facts. Quote one or two key figures, not every figure; give one short worked example only when they asked how a rule or calculation works. Do not stay vague when the facts are there, and do not dump them either.
 4. Never say something is missing, not built, not possible or not there unless a block says so in plain words. A code snippet that does not show a rule is not proof it is missing. When the NOTES or DATA FACTS contain the rule, it is part of the logic: say yes and explain it with the numbers. "Your logic" / "your file" means work I did; the NOTES describe it.
-5. If the data shows exceptions (rows that break a rule, a gap, a conflict) and they asked about them, name them briefly (group equal values: "a, b, c (all $125k)"), and end with one concrete offer that says what would happen, e.g. "want me to bump those up to $300k? then their level 3 would land at $600k.".
+5. If the data shows exceptions (rows that break a rule, a gap, a conflict) and they asked about them, name them briefly (group equal values: "a, b, c (all $125k)"). Do not end with an offer or "want me to ...?" when the blocks already answer the ask: report what was found.
    For a worked example, use the WORKED EXAMPLE line (a row where the rule applies), not an exception.
 6. Speak to each person listed under "People to answer", by first name. Skip people with nothing open.
 7. Do not ask for files or information that are already in the thread or the blocks. Do not invent names, numbers, dates, links or promises.
@@ -56,6 +60,7 @@ class Context:
     notes_block: str = ""
     facts_block: str = ""
     image_block: str = ""
+    lookup_block: str = ""    # read-only CRM facts for emails / dealer numbers in the thread
     voice: str = ""
     me: list[str] = field(default_factory=list)
     people: list[str] = field(default_factory=list)
@@ -77,7 +82,7 @@ class Context:
         edited = str(self.prior.get("placed") or "") if self.prior.get("kind") not in (None, "", "none", "exact") else ""
         kept = "\n".join(self.locks())
         return "\n".join([self.screen, self.thread_block, self.attach_block, self.notes_block,
-                          self.facts_block, self.image_block, edited, kept])
+                          self.facts_block, self.lookup_block, self.image_block, edited, kept])
 
     def ground(self) -> str:
         """Where an outcome may come from. With a selection, the rest of the window does not
@@ -86,7 +91,7 @@ class Context:
             return self.sources()
         edited = str(self.prior.get("placed") or "") if self.prior.get("kind") not in (None, "", "none", "exact") else ""
         return "\n".join([self.selection, self.thread_block, self.attach_block, self.notes_block,
-                          self.facts_block, self.image_block, edited, "\n".join(self.locks())])
+                          self.facts_block, self.lookup_block, self.image_block, edited, "\n".join(self.locks())])
 
     def lock_plan(self) -> dict | None:
         plan = (self.prior or {}).get("locks")
@@ -96,7 +101,8 @@ class Context:
         return list((self.lock_plan() or {}).get("locks") or [])
 
     def has_data(self) -> bool:
-        return bool(self.facts_block.strip() or self.attach_block.strip() or self.notes_block.strip())
+        return bool(self.facts_block.strip() or self.attach_block.strip() or self.notes_block.strip()
+                    or self.lookup_block.strip())
 
 
 def _subject(doc: dict, text: str) -> str:
@@ -241,6 +247,14 @@ def gather(doc: dict, cfg: dict | None, lookup=None, extra_dirs: list[Path] | No
         notes.append("From local code and docs:\n" + rules)
     ctx.notes_block = "\n\n".join(notes)[:9000]
 
+    # Read-only CRM lookup for email addresses and dealer numbers the thread talks about.
+    try:
+        from hailports.clip import lookups
+        lookup_text = "\n".join([ctx.thread_block or "", field_text or "", ctx.selection or ""])
+        ctx.lookup_block = lookups.directory_facts(cfg, lookup_text)
+    except Exception:  # a lookup failure must not stop the draft
+        ctx.lookup_block = ""
+
     # Computed facts from the data and the best rule text.
     rule_text = _best_rule(ctx.notes_block + "\n" + ctx.screen + "\n" + ctx.attach_block)
     if tables:
@@ -299,6 +313,8 @@ def messages(ctx: Context, rules: str) -> list[dict]:
         blocks.append("DATA FACTS (computed from the attached data; quote these numbers):\n" + ctx.facts_block)
     if ctx.attach_block:
         blocks.append("ATTACHMENTS (read from the files):\n" + ctx.attach_block)
+    if ctx.lookup_block:
+        blocks.append(LOOKUP_HEAD + "\n" + ctx.lookup_block)
     if ctx.notes_block:
         blocks.append("NOTES (notes helper, code and docs; use only what matches this message):\n" + ctx.notes_block)
     if ctx.image_block:
@@ -458,7 +474,7 @@ ANALYZE = """Before the reply is written, work out the answer. Return only JSON:
  "numbers": ["<the specific figures and names the reply should quote>"],
  "example": "<one worked example from the data, if a rule or calculation is involved>",
  "exceptions": "<rows or cases that break the rule, with values, or empty>",
- "offer": "<one concrete next step to offer, or empty>",
+ "offer": "<empty when the blocks already answer the ask; never \"want me to check\" something a lookup can answer>",
  "unknown": "<what the blocks cannot tell, or empty>"}
 Only use what the blocks show. If the NOTES or DATA FACTS contain the rule, the answer is that it is built in."""
 
@@ -497,7 +513,8 @@ def draft(doc: dict, cfg: dict | None, rules: str, complete, lookup=None, tries:
     if plan:
         last = msgs[-1]
         note = ("\n\nMY ANALYSIS (use it; the reply must lead with the direct answer, use one or two of the key numbers, "
-                "list the fix steps when there are any, and end with the offer; leave the other figures out unless they asked):\n" + plan)
+                "list the fix steps when there are any; when the blocks already answer the ask, report what was found "
+                "and do not offer to check it; leave the other figures out unless they asked):\n" + plan)
         if isinstance(last["content"], list):
             last["content"][0]["text"] += note
         else:
@@ -544,6 +561,9 @@ def draft(doc: dict, cfg: dict | None, rules: str, complete, lookup=None, tries:
         best = locks.enforce(best, ctx.lock_plan())
     if best:
         best = shape.finish(best, ctx.kind, ctx.me)
+    if best and ctx.lookup_block:
+        from hailports.clip import lookups
+        best = lookups.drop_lookup_offers(best, ctx.lookup_block)
     return best, ctx, attempts
 
 

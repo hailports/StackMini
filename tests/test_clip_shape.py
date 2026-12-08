@@ -21,7 +21,7 @@ def test_word_cap_scales():
 
 def test_finish_greeting_and_signoff():
     out = shape.finish("hey Morgan -- yes, it is built in.\n\nlmk.\n\nthanks,\nJordan", "email", ME)
-    assert out == "hey Morgan,\n\nyes, it is built in.\n\nlmk.\n\nbest,\nJordan"
+    assert out == "hey Morgan,\n\nyes, it is built in.\n\nlmk."
     chat = shape.finish("Hi Priya — on it.\nJordan", "chat", ME)
     assert chat == "hey Priya, on it."
     assert shape.finish(out, "email", ME) == out  # idempotent
@@ -52,5 +52,5 @@ def test_draft_hard_cap_pass():
     doc = {"app": "Microsoft Outlook", "field_text": "From: Sam Lee <s@example.com>\nSent: Monday\nTo: me\n\ncan you fix it?"}
     text, ctx, attempts = compose.draft(doc, {"paiste": {"me": ", ".join(ME)}}, "rules", fake, code_roots=[])
     assert ctx.kind == "email"
-    assert text.startswith("hey Sam,") and text.endswith("best,\nJordan")
+    assert text.startswith("hey Sam,") and "best," not in text
     assert shape.words(text) <= ctx.cap

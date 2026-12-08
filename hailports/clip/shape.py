@@ -2,9 +2,8 @@
 
 Email replies are 80 to 180 words, scaled to the message they answer; chat is shorter.
 They open with "hey <First>," (a comma, not a dash), answer the question first with at
-most one or two key numbers, use a short numbered list for steps or a fix, end with a
-one-line ask or next step, and on email sign "best,\\n<First>" (the mail app adds the
-signature block under it). Chat and Teams replies have no sign-off.
+most one or two key numbers, use a short numbered list for steps or a fix, and carry no
+sign-off: the mail app adds the signature block under the reply.
 
 Pure functions; nothing here calls a model.
 """
@@ -69,10 +68,11 @@ def first_name(name: str) -> str:
 
 
 def rules(kind: str, target: int, cap: int, me_first: str = "") -> str:
-    sign = ("End with a one-line ask or next step. Do not write the sign-off or a name; "
-            '"best," and my first name are added after, and the mail app adds the signature block.'
+    sign = ("Do not end with an offer, a promise, or \"want me to ...?\" when the blocks already answer the ask: "
+            "report what was found. Do not write a sign-off or a name at the end; the mail app adds the "
+            "signature block."
             if kind == "email" else
-            "End with a one-line ask or next step. No sign-off, no name at the end.")
+            "Do not end with an offer or a promise when the blocks already answer the ask. No sign-off, no name at the end.")
     return f"""REPLY SHAPE (these win over any style sample or older rule):
 - About {target} words, never more than {cap}. Scale to their message: a short note gets a short reply.
 - Open with "hey <their first name>," (a comma, not a dash), then the point.
@@ -113,17 +113,25 @@ def strip_close(text: str, me: list[str] | None = None) -> str:
         elif last in _CLOSE or last in names:
             lines.pop()
             changed = True
+        elif len(lines) > 1 and _close_with_name(lines[-1], names):
+            lines.pop()
+            changed = True
     return "\n".join(lines).rstrip()
 
 
+def _close_with_name(line: str, names: set[str]) -> bool:
+    """'best, Alex' or 'Thanks Alex' on one line."""
+    m = re.match(r"(?i)^\s*(best regards|kind regards|best|thanks|thank you|regards|cheers|thx)\s*[,!.]?\s*([A-Za-z][\w'.-]*(?:\s+[A-Za-z][\w'.-]*)?)\s*[.!]?\s*$", line or "")
+    if not m:
+        return False
+    who = m.group(2).strip().lower()
+    return who in names or who.split()[0] in names
+
+
 def finish(text: str, kind: str, me: list[str] | None = None) -> str:
-    """Greeting with a comma, sign-off on email only."""
+    """Greeting with a comma. No sign-off: the mail app adds the signature block under the reply."""
     body = fix_greeting(text, kind)
     body = strip_close(body, me)
-    if kind == "email":
-        first = (me or [""])[0].split()[0] if (me and (me[0] or "").split()) else ""
-        if first:
-            body = body + "\n\nbest,\n" + first
     return body.strip()
 
 
@@ -132,7 +140,7 @@ def issues(text: str, kind: str, cap: int) -> list[str]:
     n = words(strip_close(text))
     if n > cap:
         out.append(f"too long: {n} words. Rewrite it in at most {cap} words: answer first, one or two key numbers, "
-                   "a short numbered list if there is a fix, one-line ask. Cut data dumps and background.")
+                   "a short numbered list if there is a fix. Cut data dumps and background.")
     return out
 
 

@@ -83,10 +83,7 @@ def gate(text: str, kind: str, cap: int, me: list[str] | None = None, incoming: 
         out.append(f"too thin: {n} words")
     if not re.match(r"(?i)^hey\s+[A-Za-z][\w'.-]*,", body):
         out.append('does not open with "hey <first name>,"')
-    if kind == "email":
-        first = ((me or [""])[0].split() or [""])[0]
-        if first and not re.search(r"(?i)\nbest,\n" + re.escape(first) + r"\s*$", body):
-            out.append('no "best,\\n' + first + '" sign-off')
+    # No sign-off check: the draft carries none (the mail app adds the signature block).
     if _MD.search(body):
         out.append("markdown")
     nums = {m.group(0) for m in _NUM.finditer(_LIST.sub("", core))}

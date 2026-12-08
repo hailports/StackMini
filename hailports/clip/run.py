@@ -327,10 +327,7 @@ def _draft_scene_once(doc: dict, base_url: str, model: str, copy: bool, cfg: dic
             + rules
         )
     messages = prepared.get("messages") or []
-    rules = rules.replace(
-        "Do not promise work that is not already done.",
-        "When they ask you to do something, say you will. Do not claim it is already finished.",
-    )
+    # Keep "Do not promise work that is not already done." as written in the instructions.
     if messages and messages[0].get("role") == "system":
         messages[0]["content"] = rules
     me = [part.strip() for part in str((route.get("paiste") or {}).get("me") or "").split(",") if part.strip()]
@@ -472,8 +469,9 @@ def _draft_scene_once(doc: dict, base_url: str, model: str, copy: bool, cfg: dic
         print("model offline: " + str(exc))
         return 2
     try:
-        from hailports.clip.lookups import concrete_reply
+        from hailports.clip.lookups import concrete_reply, drop_lookup_offers
         text = concrete_reply(text, screen, facts)
+        text = drop_lookup_offers(text, facts)
     except (OSError, TimeoutError, ValueError):
         pass
 

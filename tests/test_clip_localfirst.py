@@ -42,9 +42,9 @@ def test_gate_flags_long_dump_and_greeting():
     assert any("hey" in w for w in why)
 
 
-def test_gate_needs_signoff_on_email_only():
+def test_gate_does_not_require_a_signoff_on_email():
     body = GOOD.rsplit("\n\nbest,", 1)[0]
-    assert any("sign-off" in w for w in localfirst.gate(body, "email", 180, ["Morgan Hale", "Morgan"]))
+    assert not any("sign-off" in w for w in localfirst.gate(body, "email", 180, ["Morgan Hale", "Morgan"]))
     assert localfirst.gate("hey Dana, yes, done by friday. ok?", "chat", 70, ["Morgan"]) == []
 
 

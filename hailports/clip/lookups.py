@@ -8,7 +8,9 @@ and the draft stays the same as with lookups off.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -80,6 +82,7 @@ _WRITE = re.compile(
 )
 _ALLOWED = (
     ("org", "display"),
+    ("org", "list"),
     ("data", "get", "record"),
     ("data", "query"),
 )
@@ -777,6 +780,427 @@ def providers() -> list[LookupProvider]:
     return [CrmProvider()]
 
 
+_EMAIL = re.compile(r"(?<![\w.+-])([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
+# Dealer numbers are 8 digits and start with 0 (00000002). Plain 8-digit runs elsewhere are not taken.
+_DEALER_LABELED = re.compile(
+    r"(?i)\b(?:dealer|account)\s*(?:number|no\.?|num|#)?\s*[:#-]?\s*(0\d{4,7})\b"
+)
+_DEALER_BARE = re.compile(r"(?<![\d/.$-])(0{4,7}\d{1,4})(?![\d/.%-])")
+_BULLETIN = re.compile(r"(?i)\bbulletins?\b")
+_BULLETIN_LIST = "Bulletin_Contacts"
+DIR_TIMEOUT_S = 25.0
+DIR_CAP = 3500
+
+
+_HEADER = re.compile(r"(?im)^[ \t>]*(?:from|to|cc|bcc|sent|date|subject|reply-to)\s*:.*$")
+_SUBJECT_NOUN = re.compile(r"(?i)\b(?:service account|account|mailbox|address|contact|user|email address)\b")
+_SIGLINE = re.compile(r"(?i)\b(?:email|e-mail|mobile|phone|tel|fax)\s*[:|]")
+
+
+def find_emails(text: str, limit: int = 3) -> list[str]:
+    """Addresses the message talks about, only those written inside a sentence. Header lines
+    (From, To, Cc), <angle> addresses, signature lines and an address alone on its line name who
+    wrote to whom, not what the ask is about."""
+    candidates: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in (text or "").splitlines():
+        if _HEADER.match(raw) or _SIGLINE.search(raw) or re.search(r"(?i)\b(?:from|to|cc)\s*:", raw):
+            continue
+        line = re.sub(r"<[^<>]*@[^<>]*>", " ", raw)
+        found = [m.group(1).strip(".").lower() for m in _EMAIL.finditer(line)]
+        if not found:
+            continue
+        rest = re.sub(r"[()\[\],;:\"']", " ", _EMAIL.sub(" ", line))
+        rest = re.sub(r"(?i)\b(?:online|offline|available|away|busy)\b\s*$", " ", rest.strip())
+        if len(re.findall(r"[A-Za-z]{2,}", rest)) < 4:
+            continue
+        for email in found:
+            if email not in seen:
+                seen.add(email)
+                candidates.append((email, line))
+    # When one mention is named as the subject ("service account (x@...)"), look that one up only.
+    named = [e for e, line in candidates if _SUBJECT_NOUN.search(line)]
+    picked = named or [e for e, _ in candidates]
+    return picked[:limit]
+
+
+def find_dealer_numbers(text: str, limit: int = 2) -> list[str]:
+    out: list[str] = []
+    for pattern in (_DEALER_LABELED, _DEALER_BARE):
+        for match in pattern.finditer(text or ""):
+            num = match.group(1)
+            if len(num) < 8:
+                num = num.zfill(8)
+            if num not in out:
+                out.append(num)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def _soql_str(value: str) -> str:
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _paiste(cfg: dict | None) -> dict:
+    p = (cfg or {}).get("paiste")
+    return p if isinstance(p, dict) else {}
+
+
+class DirectoryLookup:
+    """Read-only CRM lookups by email address or dealer number.
+
+    Contact by email (deleted rows included) and its account; account by dealer number and its
+    contacts; when the thread is about bulletins, the "Bulletin Contacts" list view filters and
+    whether each contact meets them. SELECT and GET only. Any failure returns no text.
+    """
+
+    def __init__(self, cfg: dict | None = None, run=None, which=None):
+        self.cfg = cfg or {}
+        self.crm = CrmProvider(run=run, which=which)
+        paiste = _paiste(cfg)
+        self.org = str(paiste.get("lookup_org") or os.environ.get("PAISTY_LOOKUP_ORG") or "").strip()
+        self.ssh = str(paiste.get("lookup_ssh") or os.environ.get("PAISTY_LOOKUP_SSH") or "").strip()
+        self._org_checked = False
+
+    # -- transport -----------------------------------------------------------------
+    def _argv(self, rest: list[str]) -> list[str]:
+        argv = ["sf"] + rest
+        if self.org and "-o" not in rest and "--target-org" not in rest and rest[:2] != ["org", "list"]:
+            argv += ["-o", self.org]
+        if self.ssh:
+            remote = "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; " + " ".join(shlex.quote(a) for a in argv)
+            return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", self.ssh, remote]
+        return argv
+
+    @staticmethod
+    def _rest_ok(rest: list[str]) -> bool:
+        if tuple(rest[:3]) != ("api", "request", "rest") or len(rest) < 4:
+            return False
+        url = rest[3]
+        if not re.fullmatch(r"/services/data/v\d+\.\d+/sobjects/Contact/listviews(?:/[A-Za-z0-9]{15,18}/describe)?", url):
+            return False
+        for i, part in enumerate(rest):
+            if part in ("-X", "--method") and (i + 1 >= len(rest) or rest[i + 1].upper() != "GET"):
+                return False
+            if part in ("-b", "--body", "-f", "--file"):
+                return False
+        return True
+
+    def _exec(self, rest: list[str], deadline: float) -> object:
+        if tuple(rest[:3]) == ("api", "request", "rest"):
+            if not self._rest_ok(rest):
+                raise ValueError("not a read")
+        else:
+            probe = ["sf"] + rest
+            if not self.crm._argv_ok(probe):
+                raise ValueError("not a read")
+            if rest[:2] == ["data", "query"]:
+                guard_select(rest[rest.index("--query") + 1])
+        left = deadline - time.monotonic()
+        if left <= 0.05:
+            raise TimeoutError()
+        done = self.crm._run(self._argv(rest), left)
+        if done.returncode != 0:
+            return None
+        text = done.stdout or ""
+        start = min([i for i in (text.find("{"), text.find("[")) if i >= 0] or [-1])
+        if start < 0:
+            return None
+        doc = json.loads(text[start:])
+        if isinstance(doc, dict) and doc.get("status", 0) not in (0, "0", None):
+            return None
+        return doc
+
+    def query(self, soql: str, deadline: float, all_rows: bool = False) -> list[dict] | None:
+        rest = ["data", "query", "--query", guard_select(soql), "--json"]
+        if all_rows:
+            rest.append("--all-rows")
+        doc = self._exec(rest, deadline)
+        if doc is None:
+            return None
+        return self.crm._rows(doc if isinstance(doc, dict) else None)
+
+    def _model_host(self) -> str:
+        """No sf on this machine: use the ssh host of a configured ssh model (the ssh host), if any."""
+        models = _paiste(self.cfg).get("models")
+        for item in (models.values() if isinstance(models, dict) else []):
+            if isinstance(item, dict) and item.get("via") == "ssh" and str(item.get("ssh_host") or "").strip():
+                return str(item["ssh_host"]).strip()
+        return ""
+
+    def _pick_org(self, deadline: float) -> None:
+        """No org configured: use the local default org, else the one connected prod org. When this
+        machine has no sf or no orgs, try the ssh host of a configured ssh model (the ssh host)."""
+        if self.org or self._org_checked:
+            return
+        self._org_checked = True
+        for hop in ([self.ssh] if self.ssh else ["", self._model_host()]):
+            self.ssh = hop
+            if hop == "" and not self.crm._which():
+                continue
+            try:
+                doc = self._exec(["org", "display", "--json"], deadline)
+                if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and doc["result"].get("username"):
+                    return
+                listed = self._exec(["org", "list", "--json"], deadline)
+            except (OSError, subprocess.TimeoutExpired, ValueError, json.JSONDecodeError):
+                continue
+            result = listed.get("result") if isinstance(listed, dict) else None
+            if not isinstance(result, dict):
+                continue
+            prod: set[str] = set()
+            for group in result.values():
+                if not isinstance(group, list):
+                    continue
+                for org in group:
+                    if not isinstance(org, dict) or org.get("connectedStatus") != "Connected":
+                        continue
+                    alias = str(org.get("alias") or "")
+                    if alias.endswith("-prod") and not alias.endswith("-prod-svc"):
+                        prod.add(alias)
+            if len(prod) == 1:
+                self.org = next(iter(prod))
+                return
+        self.ssh = ""
+
+    # -- lookups -------------------------------------------------------------------
+    def facts(self, text: str, deadline: float) -> str:
+        emails = find_emails(text)
+        dealers = find_dealer_numbers(text)
+        if not emails and not dealers:
+            return ""
+        try:
+            self._pick_org(deadline)
+            return self._facts(text, emails, dealers, deadline)
+        except (OSError, subprocess.TimeoutExpired, TimeoutError, ValueError, json.JSONDecodeError):
+            return ""
+
+    def _facts(self, text: str, emails: list[str], dealers: list[str], deadline: float) -> str:
+        lines: list[str] = []
+        bulletin = bool(_BULLETIN.search(text or ""))
+        contact_fields = (
+            "Id, Name, Email, IsDeleted, AccountId, Account.Name, Account.Dealer_Number__c, "
+            "Contact_Status__c, RecordTypeId, RecordType.Name, Opt_in_for_bulletins__c, "
+            "MailingCountryCode, HasOptedOutOfEmail, LastModifiedDate"
+        )
+        seen_contacts: dict[str, dict] = {}
+        missing_emails: list[str] = []
+        for email in emails:
+            rows = self.query(
+                "SELECT " + contact_fields + " FROM Contact WHERE Email = " + _soql_str(email) + " LIMIT 5",
+                deadline, all_rows=True)
+            if rows is None:
+                continue
+            if not rows:
+                lines.append("CRM contact with email " + email
+                             + ": none found, including deleted contacts.")
+                missing_emails.append(email)
+                continue
+            for row in rows:
+                seen_contacts[str(row.get("Id"))] = row
+                lines.append(self._contact_line(row, prefix="CRM contact with email " + email))
+        for dealer in dealers:
+            rows = self.query(
+                "SELECT Id, Name, Dealer_Number__c, RecordType.Name, Status__c FROM Account WHERE Dealer_Number__c = "
+                + _soql_str(dealer) + " LIMIT 5", deadline)
+            if rows is None:
+                continue
+            if not rows:
+                lines.append("CRM account with dealer number " + dealer + ": none found.")
+                continue
+            for acct in rows[:3]:
+                rt = acct.get("RecordType") if isinstance(acct.get("RecordType"), dict) else {}
+                lines.append(
+                    "CRM account with dealer number " + dealer + ": " + str(acct.get("Name") or "unnamed")
+                    + " (record type " + str(rt.get("Name") or "?") + ", status " + str(acct.get("Status__c") or "?") + ")."
+                )
+                cons = self.query(
+                    "SELECT " + contact_fields + " FROM Contact WHERE AccountId = " + _soql_str(str(acct.get("Id")))
+                    + " LIMIT 15", deadline, all_rows=True)
+                if cons is None:
+                    lines.append("  contacts on that account: lookup did not complete.")
+                    continue
+                if not cons:
+                    lines.append("  contacts on that account: none.")
+                    continue
+                lines.append("  contacts on that account (" + str(len(cons)) + "):")
+                for row in cons:
+                    seen_contacts.setdefault(str(row.get("Id")), row)
+                    lines.append("  - " + self._contact_line(row))
+        if bulletin:
+            lines.extend(self._bulletin(missing_emails, seen_contacts, deadline))
+        body = "\n".join(line for line in lines if line.strip())
+        if len(body) > DIR_CAP:
+            body = body[:DIR_CAP].rsplit("\n", 1)[0]
+        return body
+
+    @staticmethod
+    def _g(row: dict, *path: str) -> str:
+        cur: object = row
+        for key in path:
+            if not isinstance(cur, dict):
+                return ""
+            cur = cur.get(key)
+        if cur is None or isinstance(cur, (dict, list)):
+            return ""
+        return str(cur)
+
+    def _contact_line(self, row: dict, prefix: str = "") -> str:
+        bits = [str(row.get("Name") or "unnamed")]
+        if row.get("Email"):
+            bits.append(str(row.get("Email")))
+        acct = self._g(row, "Account", "Name")
+        dealer = self._g(row, "Account", "Dealer_Number__c")
+        if acct:
+            bits.append("account " + acct + (" (dealer " + dealer + ")" if dealer else ""))
+        rt = self._g(row, "RecordType", "Name")
+        if rt:
+            bits.append("record type " + rt)
+        bits.append("contact status " + (self._g(row, "Contact_Status__c") or "blank"))
+        bits.append("opt in for bulletins " + (self._g(row, "Opt_in_for_bulletins__c") or "blank"))
+        bits.append("mailing country " + (self._g(row, "MailingCountryCode") or "blank"))
+        bits.append("email opt out " + ("true" if row.get("HasOptedOutOfEmail") else "false"))
+        if row.get("IsDeleted"):
+            bits.append("DELETED")
+        line = "; ".join(bits)
+        return (prefix + ": " + line) if prefix else line
+
+    # -- bulletin list view ----------------------------------------------------------
+    def _bulletin(self, emails: list[str], contacts: dict[str, dict], deadline: float) -> list[str]:
+        views = self.query(
+            "SELECT Id, Name FROM ListView WHERE SobjectType = 'Contact' AND DeveloperName = '" + _BULLETIN_LIST + "'",
+            deadline)
+        if not views:
+            return []
+        view_id = str(views[0].get("Id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9]{15,18}", view_id):
+            return []
+        doc = self._exec(
+            ["api", "request", "rest",
+             "/services/data/v62.0/sobjects/Contact/listviews/" + view_id + "/describe", "-X", "GET"],
+            deadline)
+        if not isinstance(doc, dict):
+            return []
+        where = doc.get("whereCondition")
+        filters = _flatten_where(where)
+        if not filters:
+            return []
+        out = ['CRM list view "Bulletin Contacts" (Contact) filters: ' + filters + "."]
+        fields = _where_fields(where)
+        for email in emails:
+            out.append("No CRM contact has email " + email
+                       + ", so it is not on the Bulletin Contacts list.")
+        if not contacts:
+            return out
+        # Re-read the contacts with every field the list view filters on.
+        ids = [cid for cid in contacts if re.fullmatch(r"[A-Za-z0-9]{15,18}", cid)][:15]
+        rows = list(contacts.values())
+        extra = [f for f in fields if "__r" not in f and f not in ("Id",)]
+        if ids and extra:
+            got = self.query(
+                "SELECT Id, " + ", ".join(sorted(set(extra + ["Name", "Email", "RecordType.Name"]))) + " FROM Contact WHERE Id IN ("
+                + ", ".join(_soql_str(i) for i in ids) + ")", deadline, all_rows=True)
+            if got:
+                rows = got
+        for row in rows:
+            ok, why = _meets(where, row)
+            who = str(row.get("Name") or "unnamed")
+            if row.get("Email"):
+                who += " (" + str(row.get("Email")) + ")"
+            if ok is None:
+                out.append("  " + who + ": could not evaluate against the Bulletin Contacts filters.")
+            elif ok:
+                out.append("  " + who + ": meets the Bulletin Contacts filters.")
+            else:
+                uniq = list(dict.fromkeys(why))
+                out.append("  " + who + ": does not meet the Bulletin Contacts filters (" + "; ".join(uniq) + ").")
+        return out
+
+
+def _cond_text(c: dict) -> str:
+    vals = c.get("values") or []
+    vals = [str(v).strip("'") for v in vals]
+    op = str(c.get("operator") or "")
+    words = {"equals": "=", "notEqual": "!=", "includes": "includes", "excludes": "excludes",
+             "lessThan": "<", "greaterThan": ">", "contains": "contains"}.get(op, op)
+    return str(c.get("field") or "") + " " + words + " " + ", ".join(vals)
+
+
+def _flatten_where(c: object) -> str:
+    if not isinstance(c, dict):
+        return ""
+    if "conditions" in c:
+        conj = " " + str(c.get("conjunction") or "and").upper() + " "
+        parts = [_flatten_where(x) for x in c.get("conditions") or []]
+        parts = [p for p in parts if p]
+        text = conj.join(parts)
+        return "(" + text + ")" if len(parts) > 1 else text
+    return _cond_text(c)
+
+
+def _where_fields(c: object) -> list[str]:
+    if not isinstance(c, dict):
+        return []
+    if "conditions" in c:
+        out: list[str] = []
+        for x in c.get("conditions") or []:
+            out.extend(_where_fields(x))
+        return out
+    f = str(c.get("field") or "")
+    return [f] if f else []
+
+
+def _meets(c: object, row: dict) -> tuple[bool | None, list[str]]:
+    """Evaluate a list-view whereCondition against a contact row. None = cannot evaluate."""
+    if not isinstance(c, dict):
+        return None, []
+    if "conditions" in c:
+        conj = str(c.get("conjunction") or "and").lower()
+        results = [_meets(x, row) for x in c.get("conditions") or []]
+        if any(r[0] is None for r in results):
+            return None, [w for r in results for w in r[1]]
+        ok = all(r[0] for r in results) if conj == "and" else any(r[0] for r in results)
+        why = [w for r in results for w in r[1]]
+        return ok, why
+    field = str(c.get("field") or "")
+    if not field or "." in field:
+        return None, []
+    op = str(c.get("operator") or "")
+    vals = [str(v).strip("'") for v in (c.get("values") or [])]
+    raw = row.get(field)
+    if isinstance(raw, bool):
+        have = "true" if raw else "false"
+    elif raw is None:
+        have = ""
+    else:
+        have = str(raw)
+    want = [v.lower() for v in vals]
+    if op == "equals":
+        ok = have.lower() in want
+    elif op == "notEqual":
+        ok = have.lower() not in want
+    elif op == "includes":
+        parts = [p.strip().lower() for p in have.split(";")]
+        ok = any(v in parts for v in want)
+    else:
+        return None, []
+    shown = have or "blank"
+    if field == "RecordTypeId" and isinstance(row.get("RecordType"), dict) and row["RecordType"].get("Name"):
+        shown = str(row["RecordType"]["Name"])
+    label = _FIELD_LABELS.get(field, field)
+    return ok, ([] if ok else [label + " is " + shown])
+
+
+_FIELD_LABELS = {
+    "Contact_Status__c": "contact status",
+    "RecordTypeId": "record type",
+    "Opt_in_for_bulletins__c": "opt in for bulletins",
+    "MailingCountryCode": "mailing country",
+    "HasOptedOutOfEmail": "email opt out",
+}
+
+
 def collect_facts(
     text: str,
     timeout_s: float = TIMEOUT_S,
@@ -806,10 +1230,61 @@ def collect_facts(
     return FACTS_LABEL + "\n" + body
 
 
+_OFFER_SENTENCE = re.compile(
+    r"(?i)^\s*(?:(?:want|would you like) me to\b|should i\b|do you want me to\b|let me know if you(?:'d| would) like me to\b"
+    r"|i(?:'ll| will| can)\s+(?:check|look|confirm|verify|dig|investigate|review)\b)[^.?!\n]*[.?!]?\s*$"
+)
+
+
+def drop_lookup_offers(reply: str, facts: str) -> str:
+    """When a read-only lookup already answered, drop a closing offer to check/look into it."""
+    body = (reply or "").strip()
+    if not body or not (facts or "").strip():
+        return reply
+    paras = body.split("\n")
+    # Work from the end: drop trailing offer sentences/lines, keep everything before.
+    while paras:
+        last = paras[-1].strip()
+        if not last:
+            paras.pop()
+            continue
+        sentences = re.split(r"(?<=[.?!])\s+", last)
+        if sentences and all(_OFFER_SENTENCE.match(x) for x in sentences if x.strip()):
+            paras.pop()
+            continue
+        if len(sentences) > 1 and _OFFER_SENTENCE.match(sentences[-1]):
+            paras[-1] = " ".join(sentences[:-1]).rstrip()
+            continue
+        break
+    out = "\n".join(paras).strip()
+    return out if out else reply
+
+
+def directory_facts(cfg: dict | None, text: str, home: Path | None = None,
+                    timeout_s: float = DIR_TIMEOUT_S) -> str:
+    """Read-only CRM facts for email addresses and dealer numbers in the thread.
+    Off unless lookups are on. Empty on any miss or error."""
+    if not lookups_enabled(cfg, home):
+        return ""
+    if not find_emails(text) and not find_dealer_numbers(text):
+        return ""
+    try:
+        body = DirectoryLookup(cfg).facts(text, time.monotonic() + timeout_s).strip()
+    except Exception:  # a lookup failure must never stop the draft
+        return ""
+    if not body:
+        return ""
+    return FACTS_LABEL + "\n" + body
+
+
 def facts_for_draft(cfg: dict | None, text: str, home: Path | None = None) -> str:
     if not lookups_enabled(cfg, home):
         return ""
     try:
-        return collect_facts(text)
+        base = collect_facts(text)
     except (OSError, subprocess.TimeoutExpired, TimeoutError, ValueError, json.JSONDecodeError):
-        return ""
+        base = ""
+    extra = directory_facts(cfg, text, home)
+    if base and extra:
+        return base + "\n" + extra.split("\n", 1)[1]
+    return base or extra
