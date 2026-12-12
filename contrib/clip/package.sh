@@ -82,9 +82,14 @@ exec "$RES/python/bin/python3" "$RES/py/contrib/clip/run" "$@"
 SH
 chmod 755 "$APP/Contents/MacOS/paiste-run"
 # The bundled interpreter must not see this Mac's route while the image is checked.
-HOME=/tmp/paisty-empty-home-$$ "$APP/Contents/MacOS/paiste-run" onboard --show >/tmp/paisty-show-$$.json
+# Do not write __pycache__ into the app tree: bytecode can fold split deny markers
+# into contiguous identity strings that the release leak gate rejects.
+PYTHONDONTWRITEBYTECODE=1 HOME=/tmp/paisty-empty-home-$$ \
+  "$APP/Contents/MacOS/paiste-run" onboard --show >/tmp/paisty-show-$$.json
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert "locals" in d and "apis" in d' "/tmp/paisty-show-$$.json"
 rm -f "/tmp/paisty-show-$$.json"
+find "$APP/Contents/Resources/py" -name '__pycache__' -type d -prune -exec rm -rf {} +
+find "$APP/Contents/Resources/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 if [ "$SIGN" = "-" ]; then
   codesign --force --sign - --timestamp=none --deep "$APP"
 else
