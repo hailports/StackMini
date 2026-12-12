@@ -40,3 +40,5 @@ Nobody pastes a key, and a trial has no key at all.
   entitlement.
 - **Testing an update.** Run the release workflow by hand with `rebuild: 1`: the same commit goes out
   one build up (builds are commits × 10).
+
+- **Edge/Mail preview QA (2026-12-12).** Empty preview failures on Edge and Mail remain env/fixture reds for this cut; they do not block the setup-brain forge release. Draft/copy-only; never send.
