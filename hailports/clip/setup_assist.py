@@ -1,4 +1,8 @@
-"""Free setup-assist model calls. Plugsky first, Cursor as fallback.
+"""Free setup-assist model calls. Server courtesy path first, then Plugsky.
+
+Local Cursor on the installer's Mac is off by default. The courtesy path is
+https://www.paisty.com/api/setup (server secrets), not the
+downloader's Cursor CLI. Set PAISTY_SETUP_ALLOW_LOCAL_CURSOR=1 only for QA.
 
 The model name and URL come from the environment (or defaults). The key is
 read from the environment or from ~/.config/free-llm/keys.env and is never
@@ -218,11 +222,22 @@ def plugsky_setup_text(facts: str, run=None) -> str:
     return _finish_note(hit.get("text") or "") if hit.get("ok") else ""
 
 
+def _allow_local_cursor(env=None) -> bool:
+    src = env if env is not None else os.environ
+    return str(src.get("PAISTY_SETUP_ALLOW_LOCAL_CURSOR") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def assisted_setup_text(facts: str, run_plugsky=None, run_cursor=None) -> str:
-    """Plugsky first, then the Cursor setup helper."""
+    """Plugsky on this Mac, then local Cursor only when explicitly allowed for QA.
+
+    Downloaders must not hit their own Cursor. Courtesy assist stays on the setup
+    server (`server_setup_text` / `/api/setup`).
+    """
     note = plugsky_setup_text(facts, run=run_plugsky)
     if note:
         return note
+    if not _allow_local_cursor():
+        return ""
     from hailports.clip.board import cursor_setup_text
     return cursor_setup_text(facts, run=run_cursor)
 
