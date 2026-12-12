@@ -716,9 +716,10 @@ def _onboard_auto(args, cfg, scan: dict | None = None) -> int:
     license_url = str((cfg.get("paiste") or {}).get("license_url") or "https://www.paisty.com/api/license")
     setup_url = license_url.rsplit("/", 1)[0] + "/setup"
 
-    def setup_text(mail_on: bool, app: str) -> str:
+    def setup_text(mail_on: bool, app: str, brain_box=None) -> str:
         return notes_setup_body(mail_on, False, app, read_token(cfg), setup_url,
-                                entitlement=read_entitlement().get("token", ""))
+                                entitlement=read_entitlement().get("token", ""),
+                                brain_out=brain_box)
 
     try:
         updated, summary = auto_setup(
@@ -840,12 +841,17 @@ def cmd_onboard(args, cfg) -> int:
             from hailports.clip.gate import read_entitlement, read_token
             license_url = str((cfg.get("paiste") or {}).get("license_url") or "https://www.paisty.com/api/license")
             setup_url = license_url.rsplit("/", 1)[0] + "/setup"
+            brain_box = []
             written = notes_setup_body(mail_on, calendar_on, app, read_token(cfg), setup_url,
-                                       entitlement=read_entitlement().get("token", ""))
+                                       entitlement=read_entitlement().get("token", ""),
+                                       brain_out=brain_box)
             made = make_notes(dest_notes, mail=mail_on, calendar=calendar_on, body=written)
+            from hailports.clip.board import forge_setup_brain
             paiste = dict(cfg.get("paiste") or {})
             paiste["notes"] = "folder"
             paiste["notes_dir"] = made["path"]
+            if brain_box:
+                paiste = forge_setup_brain(Path(made["path"]), brain_box[0], paiste)
             route = dict(cfg)
             route["paiste"] = paiste
             dest = _route_dest(args)

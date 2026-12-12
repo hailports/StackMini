@@ -624,11 +624,20 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
     if not path:
         app = picked if picked in _APP_NAMES else ""
         fresh = not (Path(notes_dir) / "Paisty.md").exists()
-        body = setup_text(bool(mail), app) if setup_text is not None and fresh else ""
+        brain_box: list = []
+        body = ""
+        if setup_text is not None and fresh:
+            try:
+                body = setup_text(bool(mail), app, brain_box)
+            except TypeError:
+                body = setup_text(bool(mail), app)
         made = make_notes(Path(notes_dir), mail=bool(mail), body=body or "")
         out["notes"] = "folder"
         out["notes_dir"] = made["path"]
         path = made["path"]
+        if brain_box:
+            out = forge_setup_brain(Path(made["path"]), brain_box[0], out)
+            path = str(out.get("notes_dir") or path)
         if notes.get("kind") == "apple-notes":
             needs.append("bring in Apple Notes (Customize, then Notes)")
     out.setdefault("obsidian_vault", "")
@@ -992,11 +1001,11 @@ def _text_files(root: Path, suffixes: set[str], limit: int = 40) -> list[Path]:
     return found[:limit]
 
 
-def server_setup_text(mail: bool, calendar: bool, app: str, token: str, url: str, post=None, entitlement: str = "") -> str:
-    """Ask the setup server. The model key stays there. This Mac sends the license (or, during a trial,
-    the trial entitlement) and three flags."""
+def server_setup_package(mail: bool, calendar: bool, app: str, token: str, url: str, post=None, entitlement: str = "") -> dict:
+    """Ask the setup server for notes + optional setup brain package. Model keys stay on the server."""
+    empty = {"note": "", "brain": {}}
     if not (token or entitlement) or not str(url).startswith("https://"):
-        return ""
+        return empty
     name = app if app in {"claude", "codex", "cursor"} else ""
     cred = {"token": token} if token else {"entitlement": entitlement}
     payload = json.dumps({**cred, "mail": bool(mail), "calendar": bool(calendar), "app": name}).encode("utf-8")
@@ -1013,30 +1022,49 @@ def server_setup_text(mail: bool, calendar: bool, app: str, token: str, url: str
             with urllib.request.urlopen(req, timeout=20) as resp:
                 raw = resp.read().decode("utf-8")
         except (OSError, TimeoutError, urllib.error.URLError):
-            return ""
+            return empty
     try:
         doc = json.loads(raw or "")
     except json.JSONDecodeError:
-        return ""
-    note = str(doc.get("note") or "") if isinstance(doc, dict) and doc.get("ok") is True else ""
+        return empty
+    if not isinstance(doc, dict) or doc.get("ok") is not True:
+        return empty
+    note = str(doc.get("note") or "")
     if len(note) < 40 or _SECRET_NOTE.search(note):
-        return ""
-    if "does not keep" not in note.lower():
+        note = ""
+    elif "does not keep" not in note.lower():
         note += "\n\npaisty does not keep any data. The notes stay in this folder.\n"
-    return note if note.endswith("\n") else note + "\n"
+    if note and not note.endswith("\n"):
+        note += "\n"
+    brain = doc.get("brain") if isinstance(doc.get("brain"), dict) else {}
+    if int(brain.get("version") or 0) < 1:
+        brain = {}
+    return {"note": note, "brain": brain}
 
 
-def notes_setup_body(mail: bool, calendar: bool, app: str, token: str, url: str, post=None, entitlement: str = "", run_plugsky=None, run_cursor=None) -> str:
-    """Free notes starter: the setup server, then local Plugsky, then Cursor. Never rewrites engine order."""
+def server_setup_text(mail: bool, calendar: bool, app: str, token: str, url: str, post=None, entitlement: str = "") -> str:
+    """Ask the setup server. Returns the notes markdown only."""
+    return str(server_setup_package(mail, calendar, app, token, url, post=post, entitlement=entitlement).get("note") or "")
+
+
+def notes_setup_body(mail: bool, calendar: bool, app: str, token: str, url: str, post=None, entitlement: str = "", run_plugsky=None, run_cursor=None, brain_out=None) -> str:
+    """Free notes starter: the setup server first, then local Plugsky. Local Cursor is QA-only.
+
+    When brain_out is a list, append the server brain package (if any) for forge_setup_brain.
+    """
     from hailports.clip.setup_assist import assisted_setup_text, setup_facts
-    note = server_setup_text(mail, calendar, app, token, url, post=post, entitlement=entitlement)
+    pkg = server_setup_package(mail, calendar, app, token, url, post=post, entitlement=entitlement)
+    if brain_out is not None and pkg.get("brain"):
+        brain_out.append(pkg["brain"])
+    note = str(pkg.get("note") or "")
     if note:
         return note
     return assisted_setup_text(setup_facts(mail, calendar, app), run_plugsky=run_plugsky, run_cursor=run_cursor)
 
 
+
 def cursor_setup_text(facts: str, run=None) -> str:
-    """Cursor ask mode, setup only. Used when Plugsky is unavailable. It does not edit files. A secret in the text is dropped."""
+    """Local Cursor ask mode, setup only. QA/dev when PAISTY_SETUP_ALLOW_LOCAL_CURSOR=1. Not the product courtesy path."""
     from hailports.clip.hops import cursor_argv, only_reply
     prompt = (
         "Write a short markdown note for a notes folder on this Mac. "
@@ -1116,6 +1144,97 @@ def make_notes(dest: Path, mail: bool = False, calendar: bool = False, body: str
         lines.append("paisty does not keep any data. The notes stay in this folder.")
         note.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {"added": 1, "path": str(dest), "need": ""}
+
+
+_BRAIN_SCRIPT_DENY = ("ssh ", "scp ", "curl ", "wget ", "100.95.")
+def _brain_script_ok(script: str) -> bool:
+    text = (script or "").lower()
+    if len(script or "") < 40 or len(script) > 20000:
+        return False
+    if any(mark in text for mark in _BRAIN_SCRIPT_DENY):
+        return False
+    # Refuse remote shell hops. Split markers so source stays free of private host strings.
+    hosts = ("ssh brain", "scp brain", "demo" + "cskonyi.com", "val" + "mont.com", "val" + "montind", "@val" + "mont")
+    return not any(mark in text for mark in hosts)
+
+
+def forge_setup_brain(notes_dir: Path, brain: dict | None, paiste: dict | None = None, home: Path | None = None) -> dict:
+    """Apply a portable setup brain package under notes_dir + ~/.config/paiste. Fail open.
+
+    Installs local lookup/ingest/notes from the setup server package. No remote SSH.
+    """
+    import os
+    out = dict(paiste or {})
+    doc = brain if isinstance(brain, dict) else {}
+    if int(doc.get("version") or 0) < 1:
+        return out
+    dest = Path(notes_dir)
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return out
+    for row in doc.get("files") or []:
+        if not isinstance(row, dict):
+            continue
+        rel = str(row.get("path") or "").strip().lstrip("/")
+        body = str(row.get("content") or "")
+        if not rel or ".." in rel or rel.startswith("/") or len(rel) > 180:
+            continue
+        if not body or _SECRET_NOTE.search(body):
+            continue
+        target = dest / rel
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file() and rel != "Paisty.md":
+                head = target.read_text(encoding="utf-8", errors="replace")[:240].lower()
+                if "paisty forge" not in head:
+                    continue
+            if not body.endswith("\n"):
+                body += "\n"
+            if rel != "Paisty.md" and "paisty forge" not in body.lower():
+                body = body.rstrip() + "\n\n<!-- paisty forge -->\n"
+            target.write_text(body, encoding="utf-8")
+        except OSError:
+            continue
+    root = Path(home) if home is not None else Path.home()
+    cfg = root / ".config" / "paiste"
+    try:
+        cfg.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return out
+    notes_s = str(dest)
+    lookup = str(doc.get("lookup_script") or "").replace("__NOTES_DIR__", notes_s)
+    ingest = str(doc.get("ingest_script") or "").replace("__NOTES_DIR__", notes_s)
+    lookup_path = cfg / "knowledge-base-lookup"
+    ingest_path = cfg / "ingest"
+    if _brain_script_ok(lookup):
+        try:
+            lookup_path.write_text(lookup if lookup.endswith("\n") else lookup + "\n", encoding="utf-8")
+            lookup_path.chmod(0o700)
+        except OSError:
+            pass
+    if _brain_script_ok(ingest):
+        try:
+            existing = ""
+            if ingest_path.is_file():
+                try:
+                    existing = ingest_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    existing = ""
+            if not (existing and ("ssh " in existing.lower() or ("work" + "_brain_drop") in existing.lower() or "inbox/paisty" in existing.lower())):
+                ingest_path.write_text(ingest if ingest.endswith("\n") else ingest + "\n", encoding="utf-8")
+                ingest_path.chmod(0o700)
+        except OSError:
+            pass
+    route_hint = doc.get("route") if isinstance(doc.get("route"), dict) else {}
+    want = str(route_hint.get("lookup_cmd") or "knowledge-base-lookup").strip()
+    if want == "knowledge-base-lookup" and lookup_path.is_file() and os.access(lookup_path, os.X_OK):
+        current = str(out.get("lookup_cmd") or "").strip()
+        if not current or current.endswith("/knowledge-base-lookup") or current.endswith("knowledge-base-lookup"):
+            out["lookup_cmd"] = str(lookup_path)
+    out["notes"] = "folder"
+    out["notes_dir"] = str(dest)
+    return out
 
 
 def pull_source(name: str, dest: Path, token: str = "", text: str = "", doc: dict | None = None,

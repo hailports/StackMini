@@ -103,7 +103,25 @@ def test_weak_served_model_sets_alert(monkeypatch, tmp_path):
     assert alerts == ["plugsky-lite"]
 
 
-def test_assisted_falls_back_to_cursor_when_plugsky_fails():
+def test_assisted_skips_local_cursor_by_default(monkeypatch):
+    monkeypatch.delenv("PAISTY_SETUP_ALLOW_LOCAL_CURSOR", raising=False)
+    calls = []
+
+    def no_plugsky(prompt):
+        calls.append("plugsky")
+        return ""
+
+    def cursor(prompt):
+        calls.append("cursor")
+        raise AssertionError("local cursor must stay off for downloaders")
+
+    text = assisted_setup_text(FACTS, run_plugsky=no_plugsky, run_cursor=cursor)
+    assert text == ""
+    assert calls == ["plugsky"]
+
+
+def test_assisted_falls_back_to_cursor_when_explicitly_allowed(monkeypatch):
+    monkeypatch.setenv("PAISTY_SETUP_ALLOW_LOCAL_CURSOR", "1")
     calls = []
 
     def no_plugsky(prompt):
