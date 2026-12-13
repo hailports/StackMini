@@ -1228,11 +1228,30 @@ final class SetupBoard: NSObject, NSWindowDelegate {
             extraHeight = y + 8
             return
         }
+        let signedDrive = scanApps.filter {
+            (($0["drives"] as? Bool) ?? false) && (($0["status"] as? String) ?? "") == "signed-in"
+        }
+        if !signedDrive.isEmpty && !autoRunning {
+            y = caption("Pick the AI a click should use. Setup does not pick one for you.", y)
+            for row in signedDrive {
+                let name = (row["name"] as? String) ?? ""
+                guard ["claude", "codex", "cursor", "grok"].contains(name) else { continue }
+                let label = Self.appLabels[name] ?? name
+                y = choiceButton(cliButtonTitle(name, "Connect " + label), name, y)
+            }
+            y = choiceButton("Start now (paisty's starter AI)", "starter", y)
+            y = caption("Or set up notes and mail first, then pick an AI.", y)
+            let notesOnly = NSButton(title: "Set up notes and mail only", target: self, action: #selector(runAuto))
+            notesOnly.frame = NSRect(x: 0, y: y + 4, width: 460, height: 36)
+            notesOnly.bezelStyle = .rounded
+            notesOnly.isEnabled = !(scanning && !scanned)
+            extra.addSubview(notesOnly)
+            extraHeight = y + 52
+            return
+        }
         let goTitle: String
         if autoRunning {
             goTitle = "Setting up…"
-        } else if (suggestAI["kind"] as? String) == "app", let name = suggestAI["name"] as? String {
-            goTitle = "Set up with " + (Self.appLabels[name] ?? name)
         } else if (suggestAI["kind"] as? String) == "api" {
             goTitle = "Set up with your API key"
         } else if (suggestAI["kind"] as? String) == "local" {
@@ -1252,6 +1271,16 @@ final class SetupBoard: NSObject, NSWindowDelegate {
 
     func needButton(_ need: String, _ y: CGFloat) -> CGFloat {
         let low = need.lowercased()
+        if low.hasPrefix("choose your ai") {
+            var top = caption("Pick the AI a click should use.", y)
+            for row in scanApps where ((row["drives"] as? Bool) ?? false) && ((row["status"] as? String) ?? "") == "signed-in" {
+                let name = (row["name"] as? String) ?? ""
+                guard ["claude", "codex", "cursor", "grok"].contains(name) else { continue }
+                let label = Self.appLabels[name] ?? name
+                top = choiceButton(cliButtonTitle(name, "Connect " + label), name, top)
+            }
+            return top
+        }
         if low.hasPrefix("sign in to ") {
             let label = String(need.dropFirst("sign in to ".count))
             let name = Self.appLabels.first { $0.value.lowercased() == label.lowercased() }?.key ?? ""
