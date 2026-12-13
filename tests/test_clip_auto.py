@@ -86,8 +86,10 @@ def test_auto_app_vault_and_needs(tmp_path, monkeypatch):
     scan = _scan(tmp_path, states={"claude": "signed-in"})
     scan["suggest"]["notes"] = {"kind": "vault", "path": str(vault), "reason": ""}
     updated, summary = board.auto_setup({}, scan, tmp_path / "cfg", tmp_path / "notes", binary="/usr/bin/true")
-    assert summary["ai"] == "claude" and summary["notes"] == str(vault) and summary["needs"] == []
-    assert updated["models"]["claude"]["via"] == "claude" and updated["obsidian_vault"] == str(vault)
+    assert summary["ai"] == "" and summary["notes"] == str(vault)
+    assert "choose your AI" in summary["needs"]
+    assert "claude" not in (updated.get("models") or {})
+    assert updated["obsidian_vault"] == str(vault)
 
     other = tmp_path / "other-home"
     other.mkdir()
@@ -160,10 +162,11 @@ def test_auto_keeps_user_mail_and_chat_choice(tmp_path):
     assert updated["mail"] == "front" and updated["chat"] == "front"
 
 
-def test_auto_adds_every_signed_in_app_and_keeps_codex(tmp_path, monkeypatch):
+def test_auto_does_not_prefer_signed_in_app(tmp_path, monkeypatch):
     monkeypatch.setattr(board, "app_bin", lambda name: "/usr/bin/" + name)
     current = {
         "context_file": "/tmp/voice.md",
+        "preferred": "codex",
         "order": ["codex", "local"],
         "models": {
             "codex": {"via": "codex", "bin": "/usr/bin/codex", "model": "codex", "base_url": "", "ssh_host": "", "remote_url": ""},
@@ -172,9 +175,11 @@ def test_auto_adds_every_signed_in_app_and_keeps_codex(tmp_path, monkeypatch):
     }
     scan = _scan(tmp_path, states={"claude": "signed-in", "cursor": "signed-in"})
     updated, summary = board.auto_setup(current, scan, tmp_path / "cfg", tmp_path / "notes", binary="/usr/bin/claude")
-    assert summary["ai"] == "cursor"
-    assert updated["preferred"] == "cursor"
-    assert updated["order"] == ["claude", "codex", "local", "cursor"]
+    assert summary["ai"] == ""
+    assert "choose your AI" in summary["needs"]
+    assert updated.get("preferred") == "codex"
+    assert updated["order"] == ["codex", "local"]
+    assert "claude" not in updated["models"] and "cursor" not in updated["models"]
     assert updated["context_file"] == "/tmp/voice.md"
     assert updated["models"]["local"]["model"] == "qwen"
 

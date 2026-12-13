@@ -554,30 +554,25 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
     local_host = ""
     kind = ai.get("kind")
     if kind == "app":
-        suggested = str(ai.get("name") or "")
-        signed = []
-        for row in scan.get("apps") or []:
-            name = str(row.get("name") or "")
-            if row.get("drives") and row.get("status") == "signed-in" and name in _APP_NAMES and name not in signed:
-                signed.append(name)
-        if suggested in _APP_NAMES and suggested not in signed:
-            signed.append(suggested)
-        signed.sort(key=lambda name: _APP_NAMES.index(name))
-        added = ""
-        for name in signed:
-            try:
-                out = use_app(out, name, binary if name == suggested else "")
-                added = name
-            except BoardError:
-                continue
-        if added:
-            picked = suggested if suggested in (out.get("models") or {}) else added
-            # Suggested app (Cursor when signed in) stays preferred even if others were added after.
-            if picked:
-                out["preferred"] = picked
-        elif suggested:
-            out = use_app(out, suggested, binary)
-            picked = suggested
+        # Scan may suggest a CLI for display, but auto never prefers one. Connect / --use picks.
+        signed = [
+            str(row.get("name") or "")
+            for row in scan.get("apps") or []
+            if row.get("drives") and row.get("status") == "signed-in"
+            and str(row.get("name") or "") in _APP_NAMES
+        ]
+        waiting = [
+            str(row.get("name") or "")
+            for row in scan.get("apps") or []
+            if row.get("drives") and row.get("status") == "login"
+            and str(row.get("name") or "") in _APP_NAMES
+        ]
+        if signed:
+            needs.append("choose your AI")
+        elif waiting:
+            needs.append("sign in to " + _APP_LABELS.get(waiting[0], waiting[0]))
+        elif str(ai.get("name") or "") in _APP_NAMES:
+            needs.append("sign in to " + _APP_LABELS.get(str(ai.get("name")), str(ai.get("name"))))
     elif kind == "api":
         secret = str(source.get(str(ai.get("env") or "")) or "").strip()
         try:
@@ -601,7 +596,7 @@ def auto_setup(current: dict | None, scan: dict, key_dir: Path, notes_dir: Path,
             picked = "local"
             local_model = str(hop["spec"].get("model") or "")
             local_host = str(ai.get("host") or "")
-    if not picked:
+    if not picked and not any(n.startswith("choose your AI") or n.startswith("sign in to ") for n in needs):
         waiting = [row["name"] for row in scan.get("apps") or [] if row.get("drives") and row.get("status") == "login"]
         if waiting:
             needs.append("sign in to " + _APP_LABELS.get(waiting[0], waiting[0]))
