@@ -2121,7 +2121,8 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     /// Mail and chat windows carry pictures and tables that accessibility text leaves out
     /// ("see the asterisk below"). Read the window once with on-device Vision and add it.
     static let ocrApps = ["com.microsoft.outlook", "com.apple.mail", "com.tinyspeck.slackmacgap", "com.microsoft.teams",
-                          "us.zoom.xos", "com.readdle.smartemail", "com.superhuman", "com.google.chrome", "com.apple.safari"]
+                          "us.zoom.xos", "com.readdle.smartemail", "com.superhuman", "com.google.chrome", "com.apple.safari",
+                          "com.microsoft.edgemac", "com.frontapp"]
 
     static func withWindowText(_ scene: String, pid: pid_t) -> String {
         let bundle = (NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "").lowercased()
