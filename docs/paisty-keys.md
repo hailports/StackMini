@@ -42,3 +42,5 @@ Nobody pastes a key, and a trial has no key at all.
   one build up (builds are commits × 10).
 
 - **Edge/Mail preview QA (2026-12-12).** Empty preview failures on Edge and Mail remain env/fixture reds for this cut; they do not block the setup-brain forge release. Draft/copy-only; never send.
+
+- **Explicit AI on first run (1.1.248).** Auto setup no longer prefers a signed-in CLI. When CLIs are signed in, setup lists Connect choices; notes/mail-only auto remains.
