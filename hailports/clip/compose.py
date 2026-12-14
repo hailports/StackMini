@@ -263,9 +263,8 @@ def gather(doc: dict, cfg: dict | None, lookup=None, extra_dirs: list[Path] | No
         ctx.facts_block = ""  # the helper already computed them inside its block
 
     ctx.images = (_image_urls(doc) + ctx.images)[:4]
-    voice_file = str(paiste.get("context_file") or "").strip()
-    if voice_file and Path(voice_file).expanduser().is_file():
-        ctx.voice = Path(voice_file).expanduser().read_text(encoding="utf-8", errors="replace")[:1800]
+    from hailports.clip.voicefile import read as read_voice
+    ctx.voice = read_voice(cfg, 1800)
     ctx.kind = shape.surface(doc)
     incoming = shape.words(shape.newest_message(ctx.selection or screen_text(doc, hidden=False)))
     ctx.target, ctx.cap = shape.word_cap(ctx.kind, incoming)
@@ -565,6 +564,17 @@ def draft(doc: dict, cfg: dict | None, rules: str, complete, lookup=None, tries:
         from hailports.clip import lookups
         best = lookups.drop_lookup_offers(best, ctx.lookup_block)
     return best, ctx, attempts
+
+
+def compare_voice(doc: dict, cfg: dict | None, rules: str, complete, lookup=None, tries: int = 3,
+                  extra_dirs: list[Path] | None = None, code_roots: list[Path] | None = None, log=None) -> dict:
+    """Draft the same message twice. Voice file off, then on. Same `complete` and inputs otherwise."""
+    import copy
+    from hailports.clip.voicefile import filename, with_switch
+    kwargs = dict(lookup=lookup, tries=tries, extra_dirs=extra_dirs, code_roots=code_roots, log=log)
+    off, _, _ = draft(copy.deepcopy(doc), with_switch(cfg, False), rules, complete, **kwargs)
+    on, _, _ = draft(copy.deepcopy(doc), with_switch(cfg, True), rules, complete, **kwargs)
+    return {"off": off, "on": on, "name": filename(cfg)}
 
 
 def wants_full(doc: dict, cfg: dict | None) -> bool:

@@ -68,6 +68,8 @@ paiste:
   calendar: off
   calendar_dir: ""
   context_file: ""
+  # on reads context_file on each draft. off skips it. A missing key means on.
+  use_voice: on
   lookup_cmd: ""
   brain_db: ""
   # First hop wins. http is a server on this computer. ssh runs curl on a computer you own.
