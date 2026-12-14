@@ -25,7 +25,7 @@ _SURFACES = (
 )
 
 _MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$")
-_KEEP = ("context_file", "lookup_cmd", "me", "license", "sources_dir")
+_KEEP = ("context_file", "use_voice", "lookup_cmd", "me", "license", "sources_dir")
 
 
 class BoardError(ValueError):

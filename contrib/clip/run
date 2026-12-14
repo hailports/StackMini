@@ -44,7 +44,7 @@ def _cfg(path: str, base_url: str, model: str) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="paiste", description="Draft from the text near the cursor. Nothing is sent.")
-    parser.add_argument("action", nargs="?", default="draft", choices=["draft", "auto", "menu", "check", "onboard", "drafts", "sent", "redo", "rewrite", "shot", "locate", "locks", "models"])
+    parser.add_argument("action", nargs="?", default="draft", choices=["draft", "auto", "menu", "check", "onboard", "drafts", "sent", "redo", "rewrite", "shot", "locate", "locks", "models", "compare", "voice"])
     parser.add_argument("--id", default="")
     parser.add_argument("--scene", default="")
     parser.add_argument("--inbox", default="")
@@ -71,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--locks", default="", help="redraft JSON from the popup: pins list, or fresh")
     parser.add_argument("--style", default="rewrite", choices=["rewrite", "shorter", "grammar", "formal"])
     parser.add_argument("--text-file", default="", help="selected text for rewrite; removed after it is read")
+    parser.add_argument("--file", default="", help="markdown voice file; the path is kept and read on each draft")
+    parser.add_argument("--on", dest="voice_on", action="store_true", help="use the voice file for drafts")
+    parser.add_argument("--off", dest="voice_off", action="store_true", help="skip the voice file for drafts")
     args = parser.parse_args(argv)
     if args.action == "locks":
         # The Redraft popup: the draft's sentences now in the box, edited ones pre-pinned.
@@ -97,6 +100,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.action in {"drafts", "sent", "redo"}:
         from hailports.clip.drafts import cmd as drafts_cmd
         return drafts_cmd(args.action, args, cfg)
+    if args.action == "voice":
+        from hailports.clip.run import cmd_voice
+        return cmd_voice(args, cfg)
+    if args.action == "compare" and args.id.strip():
+        from hailports.clip.drafts import find
+        from hailports.clip.run import compare_scene
+        row = find(args.id.strip())
+        if not row:
+            print("no draft")
+            return 2
+        scene = row.get("scene")
+        if not isinstance(scene, dict) or not scene:
+            print("no scene")
+            return 2
+        return compare_scene(dict(scene), cfg)
     if args.action == "models":
         # The menu's Model list: the chat models the drafting server offers; --use switches to one.
         from hailports.clip.pick_model import listing, route_path, use
@@ -154,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
                 doc["redraft_locks"] = json.loads(Path(args.locks).read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 pass
+    if args.action == "compare":
+        from hailports.clip.run import compare_scene
+        return compare_scene(doc, cfg)
     return draft_scene(doc, args.base_url, args.model, args.copy, cfg)
 
 

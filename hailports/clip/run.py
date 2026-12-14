@@ -85,14 +85,9 @@ def _instructions(cfg: dict | None) -> str:
 
 
 def _context_note(cfg: dict | None) -> str:
-    paiste = (cfg or {}).get("paiste") or {}
-    raw = str(paiste.get("context_file") or "").strip()
-    if not raw:
-        return ""
-    path = Path(raw).expanduser()
-    if not path.is_file():
-        return ""
-    return path.read_text(encoding="utf-8", errors="replace").strip()[:6000]
+    """Voice file text for the quick path. Off, or no file, stays empty."""
+    from hailports.clip.voicefile import read as read_voice
+    return read_voice(cfg, 6000, strip=True)
 
 
 _LOOKUPS: dict = {}
@@ -959,11 +954,92 @@ def cmd_onboard(args, cfg) -> int:
     return 0
 
 
+def compare_scene(doc: dict, cfg: dict | None) -> int:
+    """Draft once with the voice file off and once with it on, through the same draft path.
+
+    Nothing is copied to the clipboard. Prints JSON, or the word license when both sides are blocked.
+    """
+    import contextlib
+    import copy as _copy
+    import io
+    from hailports.clip.voicefile import filename, with_switch
+
+    def once(on: bool) -> tuple[int, str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = _draft_scene(_copy.deepcopy(doc), "", "", False, with_switch(cfg, on))
+        return code, buf.getvalue().strip()
+
+    off_code, off_text = once(False)
+    on_code, on_text = once(True)
+    if off_code != 0 and on_code != 0 and off_text == "license" and on_text == "license":
+        print("license")
+        return 2
+
+    def side(code: int, text: str) -> tuple[str, str]:
+        if code == 0:
+            return text, ""
+        return "", text
+
+    off, off_err = side(off_code, off_text)
+    on, on_err = side(on_code, on_text)
+    print(json.dumps({
+        "name": filename(cfg),
+        "off": off,
+        "on": on,
+        "off_error": off_err,
+        "on_error": on_err,
+    }, ensure_ascii=False))
+    return 0 if off or on else 2
+
+
+def _voice_dest(args) -> Path:
+    """The route file the menu loaded. `--route` wins, then the same default as setup."""
+    route_flag = str(getattr(args, "route", "") or "").strip()
+    if route_flag:
+        return Path(route_flag).expanduser()
+    return _route_dest(args)
+
+
+def cmd_voice(args, cfg) -> int:
+    """Print the voice file, or point it at a markdown file, or switch it on or off."""
+    from hailports.clip.voicefile import VoiceFileError, save_choice, status
+    file_arg = str(getattr(args, "file", "") or "").strip()
+    turn_on = bool(getattr(args, "voice_on", False))
+    turn_off = bool(getattr(args, "voice_off", False))
+    current = cfg
+    if file_arg or turn_on or turn_off:
+        if turn_on and turn_off:
+            print("Choose on or off")
+            return 2
+        turn = False if turn_off else True if (turn_on or file_arg) else None
+        try:
+            current = save_choice(_voice_dest(args), file=file_arg or None, on=turn)
+        except VoiceFileError as exc:
+            print(str(exc))
+            return 2
+    print(json.dumps(status(current), ensure_ascii=False))
+    return 0
+
+
 def cmd_paiste(args, cfg, state: Path) -> int:
     paiste = cfg.get("paiste") or {}
     action = args.action or "draft"
     if action == "onboard":
         return cmd_onboard(args, cfg)
+    if action == "voice":
+        return cmd_voice(args, cfg)
+    if action == "compare" and str(getattr(args, "id", "") or "").strip():
+        from hailports.clip.drafts import find
+        row = find(str(args.id).strip())
+        if not row:
+            print("no draft")
+            return 2
+        scene = row.get("scene")
+        if not isinstance(scene, dict) or not scene:
+            print("no scene")
+            return 2
+        return compare_scene(dict(scene), cfg)
     if action in {"drafts", "sent", "redo"}:
         from hailports.clip.drafts import cmd as drafts_cmd
         return drafts_cmd(action, args, cfg)
@@ -1016,5 +1092,14 @@ def cmd_paiste(args, cfg, state: Path) -> int:
     except json.JSONDecodeError:
         print("scene was not JSON")
         return 2
+    if getattr(args, "prior", "") and Path(str(args.prior)).is_file():
+        doc["prior_text"] = Path(str(args.prior)).read_text(encoding="utf-8")
+        if getattr(args, "locks", "") and Path(str(args.locks)).is_file():
+            try:
+                doc["redraft_locks"] = json.loads(Path(str(args.locks)).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                pass
     llm = cfg.get("llm") or {}
+    if action == "compare":
+        return compare_scene(doc, cfg)
     return draft_scene(doc, str(llm.get("base_url") or ""), str(llm.get("model") or "local"), bool(args.copy), cfg)

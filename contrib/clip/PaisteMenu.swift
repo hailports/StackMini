@@ -41,6 +41,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     var pulseStart = Date()
     var windowDrafts: [String: LastDraft] = [:]
     var redraftPins = RedraftPins()   // the open Redraft popup's pins
+    var voiceCompare: VoiceCompare?
     let log = Logger(subsystem: "com.hailports.paiste", category: "click")
     // Reply hint: a soft pulse when the front window likely needs a reply.
     var glowTimer: Timer?
@@ -435,6 +436,116 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: side)
     }
 
+    /// The voice file already stored as context_file. Missing `use_voice` means on.
+    struct VoiceFile {
+        var file = ""
+        var name = ""
+        var on = true
+        var exists = false
+    }
+
+    static func unquoteVoice(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count >= 2, let first = text.first, let last = text.last, first == last, first == "\"" || first == "'" {
+            text = String(text.dropFirst().dropLast())
+        }
+        return text
+    }
+
+    static func voiceFromRoute() -> VoiceFile {
+        var file = ""
+        var on = true
+        if let text = try? String(contentsOfFile: routePath(), encoding: .utf8) {
+            for raw in text.components(separatedBy: "\n") {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty || line.hasPrefix("#") { continue }
+                if line.hasPrefix("context_file:") {
+                    file = unquoteVoice(String(line.dropFirst("context_file:".count)))
+                } else if line.hasPrefix("use_voice:") {
+                    let value = unquoteVoice(String(line.dropFirst("use_voice:".count))).lowercased()
+                    on = value != "off" && value != "false" && value != "no" && value != "0"
+                }
+            }
+        }
+        let expanded = (file as NSString).expandingTildeInPath
+        let exists = !file.isEmpty && FileManager.default.fileExists(atPath: expanded)
+        let name = file.isEmpty ? "" : (expanded as NSString).lastPathComponent
+        return VoiceFile(file: expanded, name: name, on: on, exists: exists)
+    }
+
+    func voiceMenu(_ voice: VoiceFile) -> NSMenuItem {
+        let title = voice.exists ? "Voice file: " + Self.menuLine(voice.name, limit: 32) : "Voice file"
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if voice.exists {
+            menu.addItem(header(voice.on ? "On for new drafts" : "Off for new drafts"))
+        } else {
+            menu.addItem(header("No voice file yet"))
+        }
+        let toggle = NSMenuItem(title: "Use voice file", action: #selector(toggleVoice(_:)), keyEquivalent: "")
+        toggle.target = self
+        toggle.state = (voice.on && voice.exists) ? .on : .off
+        toggle.isEnabled = voice.exists
+        toggle.toolTip = "Turn the voice file on or off for a normal draft. Compare voice still shows both."
+        menu.addItem(toggle)
+        let choose = NSMenuItem(title: voice.exists ? "Choose a different file…" : "Choose voice file…", action: #selector(chooseVoiceFile), keyEquivalent: "")
+        choose.target = self
+        choose.toolTip = "A markdown file of how you write. Paisty reads it on each draft, so edits show up next time."
+        menu.addItem(choose)
+        let compare = NSMenuItem(title: "Compare voice", action: #selector(compareFrontWindow), keyEquivalent: "")
+        compare.target = self
+        compare.isEnabled = !busy && voice.exists
+        compare.toolTip = "Draft the front window twice, with the voice file off and on"
+        menu.addItem(compare)
+        item.submenu = menu
+        return item
+    }
+
+    @objc func toggleVoice(_ sender: NSMenuItem) {
+        let turnOn = sender.state != .on
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = Self.runPaiste(["voice", turnOn ? "--on" : "--off"], timeout: 8)
+        }
+    }
+
+    @objc func chooseVoiceFile() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedFileTypes = ["md", "markdown"]
+        panel.prompt = "Use"
+        panel.message = "Choose a markdown file of how you write. Paisty reads it on each draft."
+        let response = panel.runModal()
+        if board?.window.isVisible != true && voiceCompare?.window.isVisible != true {
+            NSApp.setActivationPolicy(.accessory)
+        }
+        guard response == .OK, let path = panel.url?.path else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let run = Self.runPaiste(["voice", "--file", path], timeout: 8)
+            DispatchQueue.main.async {
+                if run.status != 0 {
+                    self.fail(run.out.isEmpty ? "That file was not kept. Choose a markdown file." : run.out)
+                }
+            }
+        }
+    }
+
+    @objc func compareFrontWindow() {
+        guard !busy else { return }
+        let pid = frontPID
+        startCompare(prior: nil, window: Self.windowKey(pid: pid), locks: nil, draftId: nil,
+                     pid: pid, field: rememberedField(for: pid))
+    }
+
+    @objc func compareDraft(_ sender: NSMenuItem) {
+        guard let ref = sender.representedObject as? DraftRef, !busy else { return }
+        startCompare(prior: nil, window: "", locks: nil, draftId: ref.draft.id, pid: ref.pid, field: ref.field)
+    }
+
     static let screenGrantKey = "paisty.screenWasGranted"
     var reenable: ReenableStep?
 
@@ -583,6 +694,12 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         fresh.representedObject = last.window
         fresh.toolTip = "Ignores pins and edits and writes a new reply from scratch"
         menu.addItem(fresh)
+        let compare = NSMenuItem(title: "Compare voice", action: #selector(compareRedraftChosen(_:)), keyEquivalent: "")
+        compare.target = self
+        compare.representedObject = last.window
+        compare.isEnabled = !busy && Self.voiceFromRoute().exists
+        compare.toolTip = "Drafts this reply twice, once with the voice file off and once with it on"
+        menu.addItem(compare)
         let copy = NSMenuItem(title: "Copy again", action: #selector(copyAgainChosen(_:)), keyEquivalent: "c")
         copy.target = self
         copy.representedObject = last.window
@@ -605,6 +722,13 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     @objc func freshRedraftChosen(_ sender: NSMenuItem) {
         guard let window = sender.representedObject as? String, let last = windowDrafts[window], !busy else { return }
         startDraft(prior: last, window: window, locks: redraftPins.request(fresh: true))
+    }
+
+    @objc func compareRedraftChosen(_ sender: NSMenuItem) {
+        guard let window = sender.representedObject as? String, let last = windowDrafts[window], !busy else { return }
+        let pid = frontPID
+        startCompare(prior: last, window: window, locks: redraftPins.request(fresh: false), draftId: nil,
+                     pid: pid, field: rememberedField(for: pid))
     }
 
     /// A sentence row: a borderless toggle with a pin glyph, template ink like the rest of the menu.
@@ -743,6 +867,141 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
                 self.log.error("empty \(captureNote, privacy: .public)")
             }
         }
+    }
+
+    /// The same message, drafted twice: voice file off, then on. The window lets you copy or use either.
+    func startCompare(prior: LastDraft?, window: String, locks: [String: Any]?, draftId: String?, pid: pid_t, field: AXUIElement?) {
+        guard Self.voiceFromRoute().exists else {
+            fail("Choose a voice file first")
+            return
+        }
+        busy = true
+        draftSig = seenSig
+        startSpin()
+        let priorText = prior?.text ?? ""
+        let cached = lastGood
+        let cachedAt = lastGoodAt
+        let cachedPID = lastPID
+        DispatchQueue.global(qos: .userInitiated).async {
+            let run: (out: String, status: Int32)
+            if let draftId, !draftId.isEmpty {
+                run = Self.runPaiste(["compare", "--id", draftId], timeout: 480)
+            } else {
+                var scene = pid == 0 ? "{}" : Self.scene(of: pid)
+                if pid == cachedPID, Date().timeIntervalSince(cachedAt) < 8 {
+                    scene = Self.keepSelection(fresh: scene, cached: cached)
+                }
+                if !Self.usable(scene) {
+                    if !CGPreflightScreenCaptureAccess() {
+                        DispatchQueue.main.async {
+                            CGRequestScreenCaptureAccess()
+                            self.explainScreenRecording()
+                            self.fail("Allow paisty in Screen Recording")
+                        }
+                        return
+                    }
+                    let seen = Self.screenText(pid: pid)
+                    guard !seen.isEmpty, let raw = Self.screenScene(seen, pid: pid) else {
+                        DispatchQueue.main.async { self.fail("Nothing to compare") }
+                        return
+                    }
+                    scene = raw
+                }
+                run = Self.compareRun(scene: scene, prior: priorText, locks: priorText.isEmpty ? nil : locks)
+            }
+            DispatchQueue.main.async {
+                self.presentCompare(run, prior: prior, window: window, pid: pid, field: field)
+            }
+        }
+    }
+
+    static func compareRun(scene: String, prior: String, locks: [String: Any]?) -> (out: String, status: Int32) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("paiste-compare-scene.json")
+        try? scene.data(using: .utf8)?.write(to: url)
+        let priorURL = FileManager.default.temporaryDirectory.appendingPathComponent("paiste-compare-prior.txt")
+        if !prior.isEmpty { try? prior.data(using: .utf8)?.write(to: priorURL) }
+        let locksURL = FileManager.default.temporaryDirectory.appendingPathComponent("paiste-compare-locks.json")
+        var args = ["compare", "--scene", url.path]
+        if !prior.isEmpty { args += ["--prior", priorURL.path] }
+        if !prior.isEmpty, let locks, let data = try? JSONSerialization.data(withJSONObject: locks),
+           (try? data.write(to: locksURL)) != nil {
+            args += ["--locks", locksURL.path]
+        }
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: priorURL)
+            try? FileManager.default.removeItem(at: locksURL)
+        }
+        return runPaiste(args, timeout: 480)
+    }
+
+    func presentCompare(_ run: (out: String, status: Int32), prior: LastDraft?, window: String, pid: pid_t, field: AXUIElement?) {
+        let text = run.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if run.status == -1 {
+            fail("Compare took too long")
+            return
+        }
+        if text == "license" {
+            fail(blockedByLicense())
+            return
+        }
+        guard let pair = VoicePair.parse(text), pair.off.hasDraft || pair.on.hasDraft else {
+            let parsed = VoicePair.parse(text)
+            let err = !text.hasPrefix("{") ? text : (parsed?.off.note.isEmpty == false ? parsed!.off.note : (parsed?.on.note ?? text))
+            if err == "license" {
+                fail(blockedByLicense())
+            } else if err.hasPrefix("model offline: starter cap") {
+                fail(Self.starterHint("starter-cap"))
+            } else if err.hasPrefix("model offline: starter ended") {
+                fail(Self.starterHint("starter-ended"))
+            } else if err.hasPrefix("model offline") {
+                fail("Can't reach your AI model. Right-click the p icon, pick Open setup…, and check its address.")
+            } else if err == "no scene" {
+                fail("That older draft can't be compared")
+            } else {
+                fail("Compare found nothing to draft")
+            }
+            return
+        }
+        stopSpin()
+        pulse.send(.finished)
+        busy = false
+        item?.button?.image = mark
+        item?.button?.toolTip = "paisty"
+        showVoiceCompare(pair, prior: prior, window: window, pid: pid, field: field)
+    }
+
+    func showVoiceCompare(_ pair: VoicePair, prior: LastDraft?, window: String, pid: pid_t, field: AXUIElement?) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = VoiceCompare()
+        voiceCompare = panel
+        panel.onClose = { [weak self] in
+            DispatchQueue.main.async {
+                self?.voiceCompare = nil
+                if self?.board?.window.isVisible != true {
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+        }
+        panel.onUse = { [weak self] text in
+            guard let self else { return }
+            self.busy = true
+            self.startSpin()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let path = prior != nil
+                    ? self.deliverRedraft(text, pid: pid, field: field, prior: prior!)
+                    : self.deliver(text, pid: pid, field: field)
+                DispatchQueue.main.async {
+                    if !window.isEmpty {
+                        ClickRouter.remember(LastDraft(text: text, at: Date(), window: window, path: path),
+                                             in: &self.windowDrafts, now: Date())
+                    }
+                    self.finish(path: path, note: "compare")
+                }
+            }
+        }
+        panel.show(pair: pair)
     }
 
     /// Puts the text on the clipboard, then tries to place it in the target app's focused field. Call off the main thread. Never presses Return.
@@ -1055,6 +1314,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
     }
 
     func buildMenu(_ drafts: [Draft], pid: pid_t, field: AXUIElement?, selection: String = "", selectionField: AXUIElement? = nil, selectionViaCopy: Bool = false) -> NSMenu {
+        let voice = Self.voiceFromRoute()
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(header("Recent drafts"))
@@ -1078,6 +1338,12 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             redo.target = self
             redo.representedObject = ref
             sub.addItem(redo)
+            let compare = NSMenuItem(title: "Compare voice", action: #selector(compareDraft(_:)), keyEquivalent: "")
+            compare.target = self
+            compare.representedObject = ref
+            compare.isEnabled = !busy && voice.exists
+            compare.toolTip = "Draft this again with the voice file off and on"
+            sub.addItem(compare)
             if !draft.read.isEmpty || !draft.readLine.isEmpty {
                 // What paisty read for this draft. Kept in drafts.jsonl on this Mac; nothing here leaves it.
                 sub.addItem(.separator())
@@ -1138,6 +1404,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         look.target = self
         look.state = Self.lookupsOn() ? .on : .off
         menu.addItem(look)
+        menu.addItem(voiceMenu(voice))
         let copiedText = NSMenuItem(title: "Draft from copied text", action: #selector(draftFromCopiedText), keyEquivalent: "")
         copiedText.target = self
         copiedText.toolTip = "Copy a message anywhere, then pick this. The reply lands on the clipboard. Needs no permissions."
