@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -173,6 +174,42 @@ def test_gate_is_wired_into_launch_and_builds():
         assert '"$HERE/SetupGate.swift"' in (ROOT / "contrib/clip" / script).read_text(encoding="utf-8")
     flow = (ROOT / ".github/workflows/paisty-release.yml").read_text(encoding="utf-8")
     assert "tests/test_clip_setup_persist.py" in flow
+
+
+_SWIFT_DECL = re.compile(
+    r"^(?:@[A-Za-z0-9_]+(?:\([^)]*\))?\s+)*(?:(?:public|private|internal|fileprivate|open|final)\s+)*"
+    r"(?:struct|class|enum|protocol|actor)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    re.M,
+)
+
+
+def _swiftc_sources(script: str) -> list[str]:
+    text = (ROOT / "contrib/clip" / script).read_text(encoding="utf-8")
+    line = next(row for row in text.splitlines() if row.strip().startswith("swiftc "))
+    return re.findall(r"\$HERE/([A-Za-z0-9_]+\.swift)", line)
+
+
+def test_release_compiles_every_swift_type_the_app_uses():
+    """package.sh is the release compile. It must list the same sources as build.sh, and any
+    type those sources name has to come from a file on that list."""
+    dev = _swiftc_sources("build.sh")
+    release = _swiftc_sources("package.sh")
+    assert release == dev
+    assert "VoiceCompare.swift" in release
+    clip = ROOT / "contrib/clip"
+    defined: dict[str, str] = {}
+    for path in clip.glob("*.swift"):
+        for name in _SWIFT_DECL.findall(path.read_text(encoding="utf-8")):
+            defined.setdefault(name, path.name)
+    bodies = {name: (clip / name).read_text(encoding="utf-8") for name in release}
+    missing = []
+    for name, source in defined.items():
+        if source in release:
+            continue
+        for file, text in bodies.items():
+            if re.search(r"\b" + re.escape(name) + r"\b", text):
+                missing.append(f"{file} uses {name} from {source}, which the release compile omits")
+    assert missing == []
 
 
 def test_dumps_round_trip_of_tidy_route():
