@@ -100,7 +100,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         button?.image = mark
         button?.imagePosition = .imageOnly
         button?.imageScaling = .scaleProportionallyDown
-        button?.toolTip = "paisty"
+        button?.toolTip = nil
         button?.target = self
         button?.action = #selector(click)
         button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -197,7 +197,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             }
             board.refreshTrust()
             if AXIsProcessTrusted(), self.item?.button?.toolTip == "Copied. Turn on Accessibility to paste automatically." {
-                self.item?.button?.toolTip = "paisty"
+                self.item?.button?.toolTip = nil
                 self.item?.button?.image = self.mark
             }
         }
@@ -335,7 +335,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         glowStart = Date()
         pulse.send(.hintOn)
         button.image = glowMark
-        button.toolTip = "A reply may be needed — click to draft"
+        button.toolTip = nil
         glowTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
             guard let self, let button = self.item?.button else { return }
             if self.busy || self.spinTimer != nil {
@@ -358,7 +358,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             button.alphaValue = 1
             if spinTimer == nil && button.image === glowMark {
                 button.image = mark
-                button.toolTip = "paisty"
+                button.toolTip = nil
             }
         }
     }
@@ -794,7 +794,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             if !self.busy {
                 self.item?.button?.image = self.mark
-                self.item?.button?.toolTip = "paisty"
+                self.item?.button?.toolTip = nil
             }
         }
     }
@@ -1186,7 +1186,7 @@ final class PaisteApp: NSObject, NSApplicationDelegate {
             guard !self.busy else { return }
             self.pulse.send(.settle)
             self.item?.button?.image = self.mark
-            self.item?.button?.toolTip = "paisty"
+            self.item?.button?.toolTip = nil
         }
     }
 
