@@ -1,0 +1,12 @@
+{
+  "transport": "http",
+  "http_url": "http://127.0.0.1:8080/v1/chat/completions",
+  "model": "local",
+  "max_local_chars": 48000,
+  "local_max_tokens": 1200,
+  "quality_min_confidence": 0.55,
+  "extra_high_substrings": ["ledger-mutate"],
+  "decisions_path": "router-decisions.jsonl",
+  "rollup_path": "offload-today.md",
+  "receipt_path": "local-first-receipts.jsonl"
+}

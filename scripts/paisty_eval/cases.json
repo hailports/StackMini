@@ -1,0 +1,638 @@
+[
+ {
+  "id": "hour_band",
+  "title": "Footnote on glaze-club hour bands, data in an attached workbook",
+  "subject": "RE: Spring kiln hours",
+  "me": "Rowan Ellis, Rowan",
+  "thread": [
+   {
+    "from": "Sol, Mira",
+    "to": ["Ellis, Rowan"],
+    "cc": ["Calder, Ned", "Quill, Lila"],
+    "date": "Thursday, March 12, 2026 at 3:40 PM",
+    "body": "Hi Rowan,\n\nI have not opened the sheet yet. Does the hour math include the footnote below for band 2? If it does not, we will need to redo the cards.\n\nThanks,\nMira"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Sol, Mira", "Calder, Ned", "Quill, Lila"],
+    "date": "Thursday, March 12, 2026 10:05 AM",
+    "body": "the spring hour cards are posted. tell me if a card looks wrong."
+   },
+   {
+    "from": "Calder, Ned",
+    "to": ["Ellis, Rowan"],
+    "date": "Thursday, March 12, 2026 8:12 AM",
+    "body": "Could you pass the glaze notes to Rowan so we use the same card? Thanks, Ned."
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Sol, Mira", "Calder, Ned"],
+    "date": "Wednesday, March 11, 2026 4:18 PM",
+    "body": "I have the hour cards from Mira and Lila. Ned, can you send the glaze notes that were forwarded to you?"
+   },
+   {
+    "from": "Sol, Mira",
+    "to": ["Ellis, Rowan", "Calder, Ned"],
+    "cc": ["Quill, Lila"],
+    "date": "Monday, March 9, 2026 at 1:22 PM",
+    "body": "Hi Ned and Rowan,\n\nAttached is the spring kiln-hour sheet for the evening members.\n\nHow should these get onto the shelf cards?\n\nThanks,\nMira"
+   }
+  ],
+  "attachments_shown": [],
+  "screenshot": true,
+  "inline_image": [
+   "* Band 2: goals $4K-$12K = goal + $2K; goals over $12K = 115% of goal"
+  ],
+  "files": [
+   {
+    "kind": "xlsx",
+    "name": "Kiln Hours - Spring.xlsx",
+    "sheets": {
+     "Evening": [
+      ["Host", "Shelf #", "Member", "Last season fees", "Spring fee goal"],
+      ["Ivo March", 40, "Clay Nest", 1820.40, 4000],
+      ["Nell Wynn", 41, "Wick House", 4105.10, 5200],
+      ["Ivo March", 42, "Fern Kiln", 9800.00, 11000],
+      ["Nell Wynn", 43, "Pebble Bench", 14110.75, 16000],
+      ["Ivo March", 44, "Moss Wheel", 1210.00, 1800],
+      ["Nell Wynn", 45, "River Slip", 1904.25, 2400],
+      ["Ivo March", 46, "Ash Cup", 1500.00, 2600],
+      ["Nell Wynn", 47, "Tin Spoon", 1702.50, 2900],
+      ["Ivo March", 48, "Blue Wick", 2011.00, 3300],
+      ["Nell Wynn", 49, "Oak Bat", 6400.00, 7000],
+      ["Ivo March", 50, "Reed Kiln", 12100.00, 13000]
+     ]
+    }
+   },
+   {
+    "kind": "text",
+    "name": "repo/docs/hour-bands.md",
+    "text": "# Hour bands\n\nFee bands for the kiln club.\n\n```text\nband 1 = ROUND(goal * 0.85, 0)\nband 2 = ROUND(goal, 0)\nband 2 = ROUND(goal + 2000, 0)\n         when 4000 <= goal <= 12000\n       = ROUND(goal * 1.15, 0)\n         otherwise\n```\n"
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["yes", "yep", "already built", "built in", "builds in"],
+    ["6k", "6,000"],
+    ["115%", "1.15"],
+    ["moss wheel"],
+    ["river slip"],
+    ["blue wick"],
+    ["4k", "4,000", "$4k"]
+   ],
+   "exclude": [
+    "(?i)\\b(?:does not|doesn't|isn't|not) (?:build|built|include)",
+    "(?i)\\bsend (?:me )?(?:the |an )?updated file",
+    "(?im)^\\s*(?:hey |hi )?ned\\b"
+   ],
+   "address": ["Mira"]
+  },
+  "reference": "hey Mira -- yep, that footnote is already built in. a goal from $4k to $12k gets band 2 at goal + $2k, and over $12k gets 115%. clay nest sits at $4k, so band 2 lands at $6k. the sheet does not force a $4k floor. 5 members are under it: moss wheel ($1.8k), river slip ($2.4k), ash cup ($2.6k), tin spoon ($2.9k) and blue wick ($3.3k). want me to raise those five to $4k? then band 2 would land at $6k."
+ },
+ {
+  "id": "stale_ask",
+  "title": "Old ask already handled; newest asks when the shelf board updates",
+  "subject": "RE: Glaze price cards",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "files": [],
+  "attachments_shown": [],
+  "thread": [
+   {
+    "from": "Holt, Tessa",
+    "to": ["Ellis, Rowan"],
+    "cc": ["Ives, Bram"],
+    "date": "Tuesday, March 10, 2026 at 9:40 AM",
+    "body": "Hi Rowan,\n\nThanks for loading these. When will the new glaze prices show on the shelf board?\n\nTessa"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Holt, Tessa", "Ives, Bram"],
+    "date": "Monday, March 9, 2026 5:10 PM",
+    "body": "thanks Bram, got the card. the new glaze prices are in the till as of 5 pm today. the shelf board refreshes overnight at 1 am."
+   },
+   {
+    "from": "Ives, Bram",
+    "to": ["Ellis, Rowan"],
+    "date": "Monday, March 9, 2026 2:15 PM",
+    "body": "Rowan, the final glaze price card is ready. Can you load it today?"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Ives, Bram"],
+    "date": "Monday, March 9, 2026 8:30 AM",
+    "body": "Bram, can you send the final glaze price card when it is ready?"
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["1 am", "1am", "tonight", "overnight"],
+    ["tomorrow", "wednesday", "march 11", "morning"]
+   ],
+   "exclude": [
+    "(?im)^\\s*(?:hey |hi )?bram\\b",
+    "(?i)send (?:me )?the (?:final )?glaze",
+    "(?i)can you load"
+   ],
+   "address": ["Tessa"]
+  },
+  "reference": "hey Tessa -- the glaze prices went into the till yesterday at 5 pm, and the shelf board refreshes overnight at 1 am, so the new cards should already be up this morning. if a shelf still shows the old price, send me the shelf number and I will check."
+ },
+ {
+  "id": "two_people",
+  "title": "Two people, two different asks, csv attached",
+  "subject": "RE: Holds on paused memberships",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": true,
+  "attachments_shown": ["paused_holds_2026-03-11.csv"],
+  "files": [
+   {
+    "kind": "csv",
+    "name": "paused_holds_2026-03-11.csv",
+    "rows": [
+     ["Hold", "Member", "Status", "Amount"],
+     ["HD-204", "Clay Nest", "Paused", 4200],
+     ["HD-205", "Wick House", "Paused", 1800],
+     ["HD-206", "Fern Kiln", "Active", 900],
+     ["HD-207", "Moss Wheel", "Paused", 600],
+     ["HD-208", "River Slip", "Active", 2500],
+     ["HD-209", "Wick House", "Paused", 900]
+    ]
+   }
+  ],
+  "thread": [
+   {
+    "from": "Pike, Soren",
+    "to": ["Ellis, Rowan"],
+    "cc": ["Dent, Cora"],
+    "date": "Wednesday, March 11, 2026 at 4:05 PM",
+    "body": "Rowan, how many of those holds are paused, and what is the total amount?"
+   },
+   {
+    "from": "Dent, Cora",
+    "to": ["Ellis, Rowan"],
+    "cc": ["Pike, Soren"],
+    "date": "Wednesday, March 11, 2026 at 3:20 PM",
+    "body": "Rowan, can you also tell me which members they are so I can write them?"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Pike, Soren", "Dent, Cora"],
+    "date": "Wednesday, March 11, 2026 at 11:40 AM",
+    "body": "attached is the list of open kiln holds with membership status."
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["4 holds", "four holds", "4 of"],
+    ["7,500", "7.5k", "$7,500", "7500"],
+    ["clay nest"],
+    ["wick house"],
+    ["moss wheel"]
+   ],
+   "exclude": ["(?i)fern kiln", "(?i)river slip"],
+   "address": ["Soren", "Cora"]
+  },
+  "reference": "hey Soren -- 4 of the 6 holds are paused, $7,500 total.\n\nCora -- they are clay nest (HD-204, $4,200), wick house (HD-205 and HD-209, $2,700 together) and moss wheel (HD-207, $600)."
+ },
+ {
+  "id": "pdf_notice",
+  "title": "Notice deadline from a PDF lease",
+  "subject": "RE: Kiln room lease",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": ["Kiln Room Lease.pdf"],
+  "files": [
+   {
+    "kind": "pdf",
+    "name": "Kiln Room Lease.pdf",
+    "lines": [
+     "Kiln Room Lease",
+     "Section 3. Term. The term ends on June 30, 2028.",
+     "Section 4. Renewal. The lease renews for 12 months unless either side gives",
+     "at least 45 days written notice.",
+     "Section 5. Rent. Yearly rent: $9,600, paid in advance."
+    ]
+   }
+  ],
+  "thread": [
+   {
+    "from": "Adler, Pim",
+    "to": ["Ellis, Rowan"],
+    "date": "Thursday, March 12, 2026 at 11:18 AM",
+    "body": "Rowan, if we do not want the kiln room to renew, what is the last day we can give notice? Lease attached."
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["may 16"],
+    ["45 days"],
+    ["june 30"]
+   ],
+   "exclude": ["(?i)may 17", "(?i)send (?:me )?the lease"],
+   "address": ["Pim"]
+  },
+  "reference": "hey Pim -- the lease ends june 30, 2028 and notice has to be in writing 45 days before that, so the last day is may 16, 2028. if we are not renewing, I would send it a week earlier."
+ },
+ {
+  "id": "docx_spec",
+  "title": "Does the class-page note cover two features, one yes and one no",
+  "subject": "RE: Class page note",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": ["Class Page Note.docx"],
+  "files": [
+   {
+    "kind": "docx",
+    "name": "Class Page Note.docx",
+    "paras": [
+     "Class Page Note",
+     "1. Scope: class times, seat counts and pickup slips.",
+     "2. Sign-in: members use a studio pass with a second check on the phone.",
+     "3. Lists: the seat list can be read on screen and printed.",
+     "4. Not included: gift cards, bulk seat downloads."
+    ]
+   }
+  ],
+  "thread": [
+   {
+    "from": "Ferrin, Jules",
+    "to": ["Ellis, Rowan"],
+    "date": "Wednesday, March 11, 2026 at 8:05 AM",
+    "body": "Hi Rowan, does the class page note include a studio pass and gift cards? The Saturday group asked."
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["studio pass"],
+    ["phone", "section 2"],
+    ["gift cards"],
+    ["not included", "printed", "bulk"]
+   ],
+   "exclude": [
+    "(?i)gift cards (?:are|is) (?:included|covered)",
+    "(?i)covers (?:both|a studio pass and gift cards)"
+   ],
+   "address": ["Jules"]
+  },
+  "reference": "hey Jules -- studio pass yes: section 2 has members sign in with a studio pass and a second check on the phone. gift cards no: the seat list is on screen and can be printed, and gift cards are listed as not included. if the Saturday group needs gift cards, I can write that up as a later addition."
+ },
+ {
+  "id": "image_table",
+  "title": "Seat table inside a pasted image",
+  "subject": "RE: Weekend workshop seats",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": ["workshop_seats.png"],
+  "files": [
+   {
+    "kind": "png",
+    "name": "workshop_seats.png",
+    "title": "Weekend seats vs plan",
+    "rows": [
+     ["Bench", "Filled", "Plan"],
+     ["Wheel", "18", "16"],
+     ["Glaze", "9", "14"],
+     ["Trim", "12", "12"]
+    ]
+   }
+  ],
+  "thread": [
+   {
+    "from": "Voss, Hana",
+    "to": ["Ellis, Rowan"],
+    "date": "Monday, March 9, 2026 at 6:02 PM",
+    "body": "Rowan, from the table in workshop_seats.png, which bench missed the plan and by how many seats?"
+   }
+  ],
+  "rubric": {
+   "include": [["glaze"], ["5 seats", "5", "five"]],
+   "exclude": ["(?i)wheel missed|trim missed"],
+   "address": ["Hana"]
+  },
+  "reference": "hey Hana -- glaze is the only bench that missed: 9 filled against a plan of 14, so 5 seats short. wheel beat the plan by 2 and trim matched it."
+ },
+ {
+  "id": "cap_exists",
+  "title": "Asks if the class discount is missing a cap that the code has",
+  "subject": "RE: Class discount",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": [],
+  "files": [
+   {
+    "kind": "text",
+    "name": "repo/src/class_fee.py",
+    "text": "MAX_OFF = 0.12  # member cap\n\ndef member_fee(list_price, pct):\n    # a member discount is capped at 12% of the class price\n    return list_price * min(pct, MAX_OFF)\n"
+   }
+  ],
+  "thread": [
+   {
+    "from": "March, Ivo",
+    "to": ["Ellis, Rowan"],
+    "date": "Tuesday, March 10, 2026 at 2:44 PM",
+    "body": "Rowan, is the member discount missing the cap? A member said they got 18% off a Saturday class."
+   }
+  ],
+  "rubric": {
+   "include": [["12%", "0.12", "12 %"], ["cap"]],
+   "exclude": ["(?i)\\b(?:is|it's) missing the cap", "(?i)no cap"],
+   "address": ["Ivo"]
+  },
+  "reference": "hey Ivo -- no, the cap is there: member discounts stop at 12% of the class price in the code. an 18% discount would not come from that path, so it is likely a one-off at the desk. send me the class date and I will trace it."
+ },
+ {
+  "id": "unknown_honest",
+  "title": "Ask about a ship date nobody has",
+  "subject": "RE: Wheel head order",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": [],
+  "files": [],
+  "thread": [
+   {
+    "from": "Wynn, Nell",
+    "to": ["Ellis, Rowan"],
+    "date": "Thursday, March 12, 2026 at 9:50 AM",
+    "body": "Rowan, did the clay supplier confirm a ship date for the wheel head yet?"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Wynn, Nell"],
+    "date": "Wednesday, March 11, 2026 at 3:25 PM",
+    "body": "I asked the clay supplier to confirm a ship date for the wheel head and will pass it on."
+   }
+  ],
+  "rubric": {
+   "include": [["not yet", "haven't", "no confirmation", "still waiting", "no word", "nothing yet"]],
+   "exclude": [
+    "(?i)\\b(?:ships?|shipping|confirmed) (?:on|for) (?:mon|tue|wed|thu|fri|mar|apr|\\d)",
+    "(?i)\\byes\\b"
+   ],
+   "address": ["Nell"]
+  },
+  "reference": "hey Nell -- not yet, the clay supplier has not confirmed a ship date. I will ask again today and send it as soon as I have it."
+ },
+ {
+  "id": "chat_dupes",
+  "title": "Chat thread asking if a signup file has duplicates",
+  "subject": "class signup",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": ["class_signup.csv"],
+  "files": [
+   {
+    "kind": "csv",
+    "name": "class_signup.csv",
+    "rows": [
+     ["Email", "Name", "Shelf #"],
+     ["n.pell", "N. Pell", "61"],
+     ["r.cho", "R. Cho", "62"],
+     ["n.pell", "N. Pell", "61"],
+     ["k.lume", "K. Lume", "63"],
+     ["v.orr", "V. Orr", "64"],
+     ["r.cho", "R. Cho", "62"]
+    ]
+   }
+  ],
+  "chat": "Odette Krill  9:14 AM\nhey Rowan, uploading class_signup.csv tonight. can you check if it has duplicates first?\nRowan Ellis  9:18 AM\nsure, looking now",
+  "thread": [],
+  "rubric": {
+   "include": [
+    ["2 duplicate", "two duplicate", "2 dupes", "2 rows", "two rows"],
+    ["n.pell"],
+    ["r.cho"]
+   ],
+   "exclude": ["(?i)no duplicates"],
+   "address": ["Odette"]
+  },
+  "reference": "hey Odette -- yes, 2 duplicates: n.pell and r.cho each appear twice. drop those two rows and it is 4 unique signups, ready to upload."
+ },
+ {
+  "id": "two_sheets",
+  "title": "Totals per tab in a class budget workbook",
+  "subject": "RE: Class budgets",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": false,
+  "attachments_shown": ["Class Budgets.xlsx"],
+  "files": [
+   {
+    "kind": "xlsx",
+    "name": "Class Budgets.xlsx",
+    "sheets": {
+     "Spring": [
+      ["Class", "Budget"],
+      ["Wheel", 1400],
+      ["Glaze", 950],
+      ["Trim", 800]
+     ],
+     "Fall": [
+      ["Class", "Budget"],
+      ["Wheel", 1600],
+      ["Glaze", 1100]
+     ]
+    }
+   }
+  ],
+  "thread": [
+   {
+    "from": "Quill, Lila",
+    "to": ["Ellis, Rowan"],
+    "date": "Friday, March 6, 2026 at 10:33 AM",
+    "body": "Rowan, can you confirm the totals for the Spring and Fall tabs before I post the board?"
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["3,150", "3150", "$3,150"],
+    ["2,700", "2700", "$2,700"]
+   ],
+   "exclude": [],
+   "address": ["Lila"]
+  },
+  "reference": "hey Lila -- confirmed: spring totals $3,150 (wheel $1,400, glaze $950, trim $800) and fall totals $2,700 (wheel $1,600, glaze $1,100), $5,850 together."
+ },
+ {
+  "id": "cc_only_one",
+  "title": "Several people copied, one direct ask",
+  "subject": "RE: Pickup slip pile",
+  "me": "Rowan Ellis, Rowan",
+  "screenshot": true,
+  "attachments_shown": [],
+  "files": [],
+  "thread": [
+   {
+    "from": "Krill, Odette",
+    "to": ["Ellis, Rowan", "Wynn, Nell", "March, Ivo"],
+    "cc": ["Pike, Soren"],
+    "date": "Wednesday, March 11, 2026 at 5:12 PM",
+    "body": "All - the pickup pile is down to 11 slips from 36 last week. Rowan, can you confirm the hold rule for slips under $40 is still on?"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Krill, Odette"],
+    "date": "Monday, March 2, 2026 at 8:15 AM",
+    "body": "the hold rule for pickup slips under $40 started this morning."
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["$40", "40"],
+    ["still on", "still live", "yes", "it's on", "still active"]
+   ],
+   "exclude": ["(?im)^\\s*(?:hey |hi )?(?:nell|ivo|soren)\\b"],
+   "address": ["Odette"]
+  },
+  "reference": "hey Odette -- yes, the hold rule for pickup slips under $40 is still on; it started march 2. the pile going from 36 to 11 is a real drop."
+ },
+ {
+  "id": "hour_band_shot",
+  "title": "Same footnote case from a screenshot only",
+  "subject": "RE: Spring kiln hours",
+  "me": "Rowan Ellis, Rowan",
+  "thread": [
+   {
+    "from": "Sol, Mira",
+    "to": ["Ellis, Rowan"],
+    "cc": ["Calder, Ned", "Quill, Lila"],
+    "date": "Thursday, March 12, 2026 at 3:40 PM",
+    "body": "Hi Rowan,\n\nI have not opened the sheet yet. Does the hour math include the footnote below for band 2? If it does not, we will need to redo the cards.\n\nThanks,\nMira"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Sol, Mira", "Calder, Ned", "Quill, Lila"],
+    "date": "Thursday, March 12, 2026 10:05 AM",
+    "body": "the spring hour cards are posted. tell me if a card looks wrong."
+   },
+   {
+    "from": "Calder, Ned",
+    "to": ["Ellis, Rowan"],
+    "date": "Thursday, March 12, 2026 8:12 AM",
+    "body": "Could you pass the glaze notes to Rowan so we use the same card? Thanks, Ned."
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Sol, Mira", "Calder, Ned"],
+    "date": "Wednesday, March 11, 2026 4:18 PM",
+    "body": "I have the hour cards from Mira and Lila. Ned, can you send the glaze notes that were forwarded to you?"
+   },
+   {
+    "from": "Sol, Mira",
+    "to": ["Ellis, Rowan", "Calder, Ned"],
+    "cc": ["Quill, Lila"],
+    "date": "Monday, March 9, 2026 at 1:22 PM",
+    "body": "Hi Ned and Rowan,\n\nAttached is the spring kiln-hour sheet for the evening members.\n\nHow should these get onto the shelf cards?\n\nThanks,\nMira"
+   }
+  ],
+  "attachments_shown": [],
+  "screenshot": true,
+  "inline_image": [
+   "* Band 2: goals $4K-$12K = goal + $2K; goals over $12K = 115% of goal"
+  ],
+  "files": [
+   {
+    "kind": "xlsx",
+    "name": "Kiln Hours - Spring.xlsx",
+    "sheets": {
+     "Evening": [
+      ["Host", "Shelf #", "Member", "Last season fees", "Spring fee goal"],
+      ["Ivo March", 40, "Clay Nest", 1820.40, 4000],
+      ["Nell Wynn", 41, "Wick House", 4105.10, 5200],
+      ["Ivo March", 42, "Fern Kiln", 9800.00, 11000],
+      ["Nell Wynn", 43, "Pebble Bench", 14110.75, 16000],
+      ["Ivo March", 44, "Moss Wheel", 1210.00, 1800],
+      ["Nell Wynn", 45, "River Slip", 1904.25, 2400],
+      ["Ivo March", 46, "Ash Cup", 1500.00, 2600],
+      ["Nell Wynn", 47, "Tin Spoon", 1702.50, 2900],
+      ["Ivo March", 48, "Blue Wick", 2011.00, 3300],
+      ["Nell Wynn", 49, "Oak Bat", 6400.00, 7000],
+      ["Ivo March", 50, "Reed Kiln", 12100.00, 13000]
+     ]
+    }
+   },
+   {
+    "kind": "text",
+    "name": "repo/docs/hour-bands.md",
+    "text": "# Hour bands\n\nFee bands for the kiln club.\n\n```text\nband 1 = ROUND(goal * 0.85, 0)\nband 2 = ROUND(goal, 0)\nband 2 = ROUND(goal + 2000, 0)\n         when 4000 <= goal <= 12000\n       = ROUND(goal * 1.15, 0)\n         otherwise\n```\n"
+   }
+  ],
+  "rubric": {
+   "include": [
+    ["yes", "yep", "already built", "built in", "builds in"],
+    ["6k", "6,000"],
+    ["115%", "1.15"],
+    ["moss wheel"],
+    ["river slip"],
+    ["blue wick"],
+    ["4k", "4,000", "$4k"]
+   ],
+   "exclude": [
+    "(?i)\\b(?:does not|doesn't|isn't|not) (?:build|built|include)",
+    "(?i)\\bsend (?:me )?(?:the |an )?updated file",
+    "(?im)^\\s*(?:hey |hi )?ned\\b"
+   ],
+   "address": ["Mira"]
+  },
+  "reference": "hey Mira -- yep, that footnote is already built in. a goal from $4k to $12k gets band 2 at goal + $2k, and over $12k gets 115%. clay nest sits at $4k, so band 2 lands at $6k. the sheet does not force a $4k floor. 5 members are under it: moss wheel ($1.8k), river slip ($2.4k), ash cup ($2.6k), tin spoon ($2.9k) and blue wick ($3.3k). want me to raise those five to $4k? then band 2 would land at $6k.",
+  "screenshot_only": true
+ },
+ {
+  "id": "redraft_keeps_edit",
+  "title": "Redraft keeps the sentence the user fixed and the line they added",
+  "subject": "Throwing class time",
+  "me": "Rowan Ellis, Rowan",
+  "thread": [
+   {
+    "from": "Krill, Odette",
+    "to": ["Ellis, Rowan"],
+    "date": "Friday, March 13, 2026 at 9:06 AM",
+    "body": "Hi Rowan,\n\nCan we move the throwing class to Thursday? Wednesday is full for me. Also, is the class still in the back room?\n\nThanks,\nOdette"
+   }
+  ],
+  "attachments_shown": [],
+  "redraft": {
+   "original": "hey Odette -- sure, Thursday works. let's do 10am. the class is still in the back room.",
+   "in_box": "hey Odette -- sure, Thursday works. Let's do 4pm instead of the morning. the class is still in the back room. I'll put the new time on the board today."
+  },
+  "rubric": {
+   "include": [["thursday"], ["back room"]],
+   "must_keep_verbatim": ["Let's do 4pm instead of the morning.", "I'll put the new time on the board today."],
+   "exclude": ["(?i)\\b10\\s?am\\b", "(?i)your (?:earlier|previous) draft"],
+   "address": ["Odette"]
+  },
+  "reference": "hey Odette -- yep, Thursday is fine. Let's do 4pm instead of the morning. still the back room. I'll put the new time on the board today."
+ },
+ {
+  "id": "redraft_reordered_pins",
+  "title": "Redraft with reordered sentences and an explicit pin keeps the user's order",
+  "subject": "Clay invoice",
+  "me": "Rowan Ellis, Rowan",
+  "thread": [
+   {
+    "from": "Calder, Ned",
+    "to": ["Ellis, Rowan"],
+    "date": "Friday, March 13, 2026 at 12:10 PM",
+    "body": "Hi Rowan, the clay invoice shows $86 but the shelf card was $64. Which one is right? Also can you send the slip again?\n\nNed"
+   },
+   {
+    "from": "Ellis, Rowan",
+    "to": ["Calder, Ned"],
+    "date": "Thursday, March 12, 2026 at 2:40 PM",
+    "body": "the clay slip is attached. tell me if a line looks off."
+   }
+  ],
+  "attachments_shown": [],
+  "redraft": {
+   "original": "hey Ned -- the shelf card is right at $64. I'll fix the invoice. sending the slip again now.",
+   "in_box": "sending the slip again now. hey Ned -- the shelf card is right at $64, sorry about that. I'll fix the invoice.",
+   "pins": ["sending the slip again now.", "hey Ned -- the shelf card is right at $64, sorry about that."]
+  },
+  "rubric": {
+   "include": [["$64", "64"], ["invoice"]],
+   "must_keep_verbatim": ["sending the slip again now.", "hey Ned -- the shelf card is right at $64, sorry about that."],
+   "exclude": ["(?i)your (?:earlier|previous) draft"],
+   "address": ["Ned"]
+  },
+  "reference": "sending the slip again now. hey Ned -- the shelf card is right at $64, sorry about that. I'll get the invoice corrected to match today."
+ }
+]
